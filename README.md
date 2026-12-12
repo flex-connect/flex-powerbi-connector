@@ -14,8 +14,8 @@ The active source is **`src/FlexSample.pq`**:
 - authentication: Windows and username/password
 - optional advanced options: `Database`, `ApplicationName`, `ConnectionTimeout`
 
-The earlier Starburst-derived source (`src/Flex.pq`) and its trace build are no
-longer used. They are kept on disk only for history and can be deleted.
+The previous Starburst-derived source and trace build were removed. The
+historical analysis remains in `docs/what-changed-from-starburst.md`.
 
 ## Build
 
@@ -100,10 +100,12 @@ It never prints the password.
 flex-powerbi-connector/
   src/
     FlexSample.pq          Active connector (Microsoft SqlODBC sample adapted)
+    FlexSample.proj        Power Query SDK project
     Diagnostics.pqm        Minimal no-op diagnostics module
     OdbcConstants.pqm      ODBC constants
     Flex*.png              Connector icons
     Flex.query.pq          Manual PQTest query
+    FlexTrace.query.pq     Manual trace-session query
   scripts/
     Build-Connector.ps1    Build + install Flex.pqx
     Enable-Trace.ps1       Archive old logs and enable DM tracing
@@ -126,3 +128,9 @@ flex-powerbi-connector/
   real ODBC driver.
 - The old `FlexTrace` package, if present in the custom connectors folder, is
   renamed to `.disabled`. Only `Flex.pqx` should be active.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Microsoft's SqlODBC sample and the ODBC constants
+are covered by the notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
