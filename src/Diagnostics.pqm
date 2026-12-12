@@ -1,0 +1,6 @@
+let
+    // Minimal Diagnostics module for the sample-based connector. The connector
+    // sets EnableTraceOutput = false, so LogValue is a no-op.
+    Diagnostics.LogValue = (prefix as text, value as any, optional delayed as logical) => value
+in
+    Diagnostics

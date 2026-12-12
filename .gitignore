@@ -1,0 +1,17 @@
+# Build output
+build/
+**/bin/
+**/obj/
+
+# Packaging tools (large, re-downloadable)
+tools/
+
+# Trace captures (one-time diagnostic output, may contain sensitive data)
+traces/*
+
+# IDE / local tooling
+.vs/
+.vscode/
+.ropeproject/
+*.user
+.claude/settings.local.json
