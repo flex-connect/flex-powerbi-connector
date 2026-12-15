@@ -7,10 +7,9 @@
     <MezOutputPath>$(OutputPath)$(MsBuildProjectName).mez</MezOutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <MezContent Include="FlexSample.pq" />
+    <MezContent Include="FlexConnect.pq" />
     <MezContent Include="*.pqm" />
-    <MezContent Include="Flex*.png" />
-    <MezContent Include="resources.resx" />
+    <MezContent Include="FlexConnect*.png" />
   </ItemGroup>
   <Target Name="BuildMez" AfterTargets="Build" Inputs="@(MezContent)" Outputs="$(MezOutputPath)">
     <RemoveDir Directories="$(MezIntermediatePath)" />

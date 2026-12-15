@@ -1,22 +1,32 @@
-﻿// This connector provides a sample Direct Query enabled connector
-// based on an ODBC driver. It is meant as a template for other
-// ODBC based connectors that require similar functionality.
+﻿// FlexConnect: Microsoft's SqlODBC sample adapted for flex-odbc.
 //
-[Version = "1.0.0"]
-section Flex;
+// flex-odbc reads its transport configuration (ProtocolType,
+// TransportEndpoint, and TLS material) from the machine's ODBCINST.INI driver
+// key, not from the connection string. The connector therefore supplies only
+// the driver name and credentials; the endpoint is deployment configuration.
+// "ODBC Driver 18 for SQL Server" is used only by the separate baseline
+// artifact built by scripts/Build-BaselineConnector.ps1.
+//
+// flex-odbc now reports the ANSI capability defaults, catalog/schema metadata,
+// and the ANSI identifier quote itself, so this connector does not override
+// them. The connector only chooses the SQL dialect Power BI should emit
+// (LIMIT/OFFSET and POSITION) and supplies credentials.
+//
+[Version = "0.1.0"]
+section FlexConnect;
 
-// When set to true, additional trace information will be written out to the User log.
-// This should be set to false before release. Tracing is done through a call to
-// Diagnostics.LogValue(). When EnableTraceOutput is set to false, the call becomes a
-// no-op and simply returns the original value.
+// When set to true, additional trace information is written to the User log
+// through Diagnostics.LogValue(). This repository ships a minimal no-op
+// Diagnostics module, so the flag currently has no effect. Use the ODBC Driver
+// Manager trace described in docs/trace-capture.md instead.
 EnableTraceOutput = false;
 
 /****************************
  * ODBC Driver Configuration
  ****************************/
-// The name of your ODBC driver.
-//
-Config_DriverName = "SQL Server";
+// The name of your ODBC driver. Fixed per artifact: this connector targets
+// flex-odbc, and the Driver 18 reference build is a separate artifact.
+Config_DriverName = "flex-odbc";
 
 // If your driver under-reports its SQL conformance level because it does not
 // support the full range of CRUD operations, but does support the ANSI SQL required
@@ -74,7 +84,12 @@ Config_SqlConformance = ODBC[SQL_SC][SQL_SC_SQL92_FULL];
 // OFFSET 200 ROWS
 // FETCH FIRST 100 ROWS ONLY
 //
-Config_LimitClauseKind = LimitClauseKind.Top;
+// flex-odbc forwards SQL to an ANSI sidecar, so use LIMIT/OFFSET instead of
+// the SQL Server TOP form. The sample's default (LimitClauseKind.Top) is what
+// makes Power BI emit T-SQL; H2 accepts "LIMIT x", "LIMIT x OFFSET y", and a
+// bare "OFFSET y". The Starburst certified connector takes the same non-TOP
+// route with a custom AstVisitor limit clause.
+Config_LimitClauseKind = LimitClauseKind.LimitOffset;
 // see above
 // Set this option to true if your ODBC supports the standard username/password
 // handling through the UID and PWD connection string parameters. If the user
@@ -110,65 +125,62 @@ Config_StringLiteralEscapeCharacters  = { "'" }; // ex. { "'" } or { {"\", "\\"}
 //
 Config_UseCastInsteadOfConvert = null;
 // true, false, null
+// Fold string functions to ANSI POSITION instead of LOCATE/CHARINDEX. This is
+// the same override the Starburst certified connector uses; flex-odbc's sidecar
+// accepts POSITION(substring IN string).
+Config_UsePositionInsteadOfLocate = true;
+// true, false, null
 // Set this to true to enable Direct Query in addition to Import mode.
 //
 Config_EnableDirectQuery = true;
 
 // true, false
-[DataSource.Kind = "Flex", Publish = "Flex.Publish"]
-shared Flex.Contents = (server as text, optional options as record) =>
+// Server and Port are shown in the Get Data dialog and passed to flex-odbc as
+// Server/Port connection-string attributes. The current flex-odbc driver reads
+// the actual endpoint from the ODBCINST.INI driver key, so these values are
+// forwarded for the driver (and future implementations) but do not change the
+// registered endpoint by themselves. A per-connection endpoint override is a
+// flex-odbc TODO (see README "Future work").
+[DataSource.Kind = "FlexConnect", Publish = "FlexConnect.Publish"]
+shared FlexConnect.Contents = Value.ReplaceType(FlexConnectContentsImpl, FlexConnectContentsType);
+
+FlexConnectContentsType = type function (
+    Server as (type text meta [
+        Documentation.FieldCaption = "Server",
+        Documentation.FieldDescription = "Sidecar host name (no scheme or port). Passed to flex-odbc as the Server attribute.",
+        Documentation.SampleValues = { "127.0.0.1" }
+    ]),
+    Port as (type number meta [
+        Documentation.FieldCaption = "Port",
+        Documentation.FieldDescription = "Sidecar TLS port. Passed to flex-odbc as the Port attribute.",
+        Documentation.SampleValues = { 8443 }
+    ])
+) as table;
+
+FlexConnectContentsImpl = (Server as text, Port as number) =>
     let
-        // Many data sources accept an optional 'options' record that allows users to change
-        // default behaviors about the connection, such as connection timeout. Use this map
-        // to define the appropriate options for your ODBC Driver. If you do not want to support
-        // an options record, remove the ValidOptionsMap variable and options parameter from
-        // the data source function.
-        ValidOptionsMap = #table(
-            {"Name", "Type", "Description", "Default", "Validate"},
-            {
-                {
-                    "ApplicationName",
-                    type nullable text,
-                    "Enter a value to use as the Application Name in the SQL traces",
-                    null,
-                    each _ = null or _ <> null
-                },
-                {
-                    "ConnectionTimeout",
-                    type nullable number,
-                    "non-negative integers",
-                    null,
-                    each _ = null or (_ >= 0 and Number.RoundDown(_) = _)
-                },
-                {
-                    "Database",
-                    type nullable text,
-                    "Initial database (catalog)",
-                    null,
-                    each _ = null or _ <> ""
-                }
-                // Some data sources may support setting separate timeout values for Connect and Command timeouts
-                // {"CommandTimeout", type nullable number, "non-negative integers", null, each _ = null or (_ >= 0 and Number.RoundDown(_) = _)}
-            }
-        ),
-        ValidatedOptions = ValidateOptions(options, ValidOptionsMap),
         //
         // Connection string settings
         //
-        ConnectionString = [
-            // At minimum you need to specify the ODBC Driver to use.
-            Driver = Config_DriverName,
-            // Specify custom properties for your ODBC Driver here.
-            // The fields below are appropriate for the SQL Server ODBC Driver. The
-            // names might be different for your data source.
-            Server = server,
-            Database = ValidatedOptions[Database]?,
-            ApplicationIntent = "ReadOnly",
-            // These fields come from the options record, so they might be null.
-            // A later step will strip all null values from the connection string.
-            #"Application Name" = ValidatedOptions[ApplicationName]?,
-            #"Connect Timeout" = ValidatedOptions[ConnectionTimeout]?
-        ],
+        // flex-odbc reads its transport configuration (ProtocolType,
+        // TransportEndpoint, and TLS material) from the registered
+        // ODBCINST.INI driver key. Server and Port are still passed through;
+        // data-source authentication is inferred by the driver from the
+        // credential keys added below.
+        //
+        ServerName = Text.Trim(Server),
+        PortNumber = Port,
+        ConnectionString =
+            if ServerName = "" then
+                error Error.Record("Expression.Error", "Server must not be empty.")
+            else if PortNumber < 1 or PortNumber > 65535 or Number.RoundDown(PortNumber) <> PortNumber then
+                error Error.Record("Expression.Error", "Port must be an integer between 1 and 65535.")
+            else
+                [
+                    Driver = Config_DriverName,
+                    Server = ServerName,
+                    Port = Text.From(PortNumber)
+                ],
         //
         // Handle credentials
         // Credentials are not persisted with the query and are set through a separate
@@ -191,22 +203,32 @@ shared Flex.Contents = (server as text, optional options as record) =>
         //
         defaultConfig = Diagnostics.LogValue("BuildOdbcConfig", BuildOdbcConfig()),
         SqlCapabilities = Diagnostics.LogValue(
-            "SqlCapabilities_Options", defaultConfig[SqlCapabilities] & [
-                // Place custom overrides here
-                // The values below are required for the SQL Native Client ODBC driver, but might
-                // not be required for your data source.
+            "SqlCapabilities_Options",
+            defaultConfig[SqlCapabilities] & [
+                // Connector-level DirectQuery folding hints, matching
+                // Microsoft's DirectQuery SqlODBC sample. flex-odbc reports
+                // SQL_SC_SQL92_ENTRY and zero predicate/aggregate bits as its
+                // conservative ANSI-sidecar defaults; the H2 sidecar does
+                // execute SQL-92 GROUP BY, joins, predicates, and aggregates,
+                // so the connector declares the folding dialect it wants.
+                SupportsTop = false,
+                SupportsDerivedTable = true,
+                Sql92Conformance = 8, // SQL_SC_SQL92_FULL
+                GroupByCapabilities = 4, // SQL_GB_NO_RELATION
                 FractionalSecondsScale = 3
             ]
         ),
         // Please refer to the ODBC specification for SQLGetInfo properties and values.
         // https://github.com/Microsoft/ODBC-Specification/blob/master/Windows/inc/sqlext.h
+        // flex-odbc reports the rest of the ANSI capability defaults itself
+        // (grouping, limits, joins, value expressions, functions, aliases,
+        // identifiers, catalog/schema usage, quote char). Only the SQL-92
+        // predicate/aggregate claims remain connector-side, matching the
+        // SqlODBC DirectQuery sample.
         SQLGetInfo = Diagnostics.LogValue(
             "SQLGetInfo_Options",
             defaultConfig[SQLGetInfo]
                 & [
-                    // Place custom overrides here
-                    // The values below are required for the SQL Native Client ODBC driver, but might
-                    // not be required for your data source.
                     SQL_SQL92_PREDICATES = ODBC[SQL_SP][All],
                     SQL_AGGREGATE_FUNCTIONS = ODBC[SQL_AF][All]
                 ]
@@ -262,12 +284,8 @@ shared Flex.Contents = (server as text, optional options as record) =>
                     Value.ReplaceType(toTable, Value.Type(source))
             else
                 source,
-        // Remove null fields from the ConnectionString
-        ConnectionStringNoNulls = Record.SelectFields(
-            ConnectionString, Table.SelectRows(Record.ToTable(ConnectionString), each [Value] <> null)[Name]
-        ),
         OdbcDatasource = Odbc.DataSource(
-            ConnectionStringNoNulls,
+            ConnectionString,
             [
                 // A logical (true/false) that sets whether to view the tables grouped by their schema names
                 HierarchicalNavigation = true,
@@ -289,7 +307,7 @@ shared Flex.Contents = (server as text, optional options as record) =>
         OdbcDatasource;
 
 // Data Source Kind description
-Flex = [
+FlexConnect = [
     // Set the TestConnection handler to enable gateway support.
     // The TestConnection handler will invoke your data source function to
     // validate the credentials the user has provider. Ideally, this is not
@@ -299,41 +317,40 @@ Flex = [
     // to the specified data source function.
     TestConnection = (dataSourcePath) =>
         let
-            json = Json.Document(dataSourcePath), server = json[server]
-            // name of function parameter
+            json = Json.Document(dataSourcePath)
         in
-            {"Flex.Contents", server},
+            { "FlexConnect.Contents", json[Server], json[Port] },
     // Set supported types of authentication
     Authentication = [
         Windows = [],
         UsernamePassword = []
     ],
-    Label = "Flex"
+    Label = "FlexConnect"
 ];
 
 // Data Source UI publishing description
-Flex.Publish = [
+FlexConnect.Publish = [
     Beta = false,
     Category = "Other",
-    ButtonText = { "Flex", "Connect to SQL Server through the Flex connector" },
-    LearnMoreUrl = "https://github.com/microsoft/DataConnectors",
+    ButtonText = { "FlexConnect", "Connect to Flex through the FlexConnect connector" },
+    LearnMoreUrl = "https://github.com/flex-connect/flex-powerbi-connector",
     SupportsDirectQuery = Config_EnableDirectQuery,
-    SourceImage = Flex.Icons,
-    SourceTypeImage = Flex.Icons
+    SourceImage = FlexConnect.Icons,
+    SourceTypeImage = FlexConnect.Icons
 ];
 
-Flex.Icons = [
+FlexConnect.Icons = [
     Icon16 = {
-        Extension.Contents("Flex16.png"),
-        Extension.Contents("Flex20.png"),
-        Extension.Contents("Flex24.png"),
-        Extension.Contents("Flex32.png")
+        Extension.Contents("FlexConnect16.png"),
+        Extension.Contents("FlexConnect20.png"),
+        Extension.Contents("FlexConnect24.png"),
+        Extension.Contents("FlexConnect32.png")
     },
     Icon32 = {
-        Extension.Contents("Flex32.png"),
-        Extension.Contents("Flex40.png"),
-        Extension.Contents("Flex48.png"),
-        Extension.Contents("Flex64.png")
+        Extension.Contents("FlexConnect32.png"),
+        Extension.Contents("FlexConnect40.png"),
+        Extension.Contents("FlexConnect48.png"),
+        Extension.Contents("FlexConnect64.png")
     }
 ];
 
@@ -352,6 +369,21 @@ BuildOdbcConfig = () as record =>
             SQLGetFunctions = [],
             SQLGetInfo = []
         ],
+        withLocateOrPosition =
+            if (Config_UsePositionInsteadOfLocate <> null) then
+                let
+                    value =
+                        if (Config_UsePositionInsteadOfLocate = true) then
+                            ODBC[SQL_FN_STR][SQL_FN_STR_POSITION]
+                        else
+                            ODBC[SQL_FN_STR][SQL_FN_STR_LOCATE],
+                    getInfo = [
+                        SQL_STRING_FUNCTIONS = value
+                    ]
+                in
+                    Merge(defaultConfig, null, null, getInfo)
+            else
+                defaultConfig,
         withParams =
             if (Config_UseParameterBindings = false) then
                 let
@@ -366,9 +398,9 @@ BuildOdbcConfig = () as record =>
                         SQL_API_SQLBINDPARAMETER = false
                     ]
                 in
-                    Merge(defaultConfig, caps, funcs)
+                    Merge(withLocateOrPosition, caps, funcs)
             else
-                defaultConfig,
+                withLocateOrPosition,
         withEscape =
             if (Config_StringLiteralEscapeCharacters <> null) then
                 let
@@ -409,67 +441,6 @@ BuildOdbcConfig = () as record =>
                 withCastOrConvert
     in
         withSqlConformance;
-
-ValidateOptions = (options as nullable record, validOptionsMap as table) as record =>
-    let
-        ValidKeys = Table.Column(validOptionsMap, "Name"),
-        InvalidKeys = List.Difference(Record.FieldNames(options), ValidKeys),
-        InvalidKeysText =
-            if List.IsEmpty(InvalidKeys) then
-                null
-            else
-                Text.Format(
-                    "'#{0}' are not valid options. Valid options are: '#{1}'",
-                    {Text.Combine(InvalidKeys, ", "), Text.Combine(ValidKeys, ", ")}
-                ),
-        ValidateValue = (name, optionType, description, default, validate, value) =>
-            if
-                (value is null and (Type.IsNullable(optionType) or default <> null))
-                or (Type.Is(Value.Type(value), optionType) and validate(value))
-            then
-                null
-            else
-                Text.Format(
-                    "This function does not support the option '#{0}' with value '#{1}'. Valid value is #{2}.",
-                    {name, value, description}
-                ),
-        InvalidValues = List.RemoveNulls(
-            Table.TransformRows(
-                validOptionsMap,
-                each
-                    ValidateValue(
-                        [Name],
-                        [Type],
-                        [Description],
-                        [Default],
-                        [Validate],
-                        Record.FieldOrDefault(options, [Name], [Default])
-                    )
-            )
-        ),
-        DefaultOptions = Record.FromTable(
-            Table.RenameColumns(Table.SelectColumns(validOptionsMap, {"Name", "Default"}), {"Default", "Value"})
-        ),
-        NullNotAllowedFields = List.RemoveNulls(
-            Table.TransformRows(
-                validOptionsMap,
-                each
-                    if not Type.IsNullable([Type]) and null = Record.FieldOrDefault(options, [Name], [Default]) then
-                        [Name]
-                    else
-                        null
-            )
-        ),
-        NormalizedOptions = DefaultOptions & Record.RemoveFields(options, NullNotAllowedFields, MissingField.Ignore)
-    in
-        if null = options then
-            DefaultOptions
-        else if not List.IsEmpty(InvalidKeys) then
-            error Error.Record("Expression.Error", InvalidKeysText)
-        else if not List.IsEmpty(InvalidValues) then
-            error Error.Record("Expression.Error", Text.Combine(InvalidValues, ", "))
-        else
-            NormalizedOptions;
 
 //
 // Load common library functions
