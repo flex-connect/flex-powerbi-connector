@@ -8,9 +8,9 @@
     SqlODBC sample:
     https://github.com/microsoft/DataConnectors/tree/master/samples/ODBC/SqlODBC
 
-    The connector uses the driver configured in src/FlexConnect.pq (currently
-    ODBC Driver 18 for the test build), reports DirectQuery support, and is
-    packaged as FlexConnect.pqx. Every build
+    The connector uses the driver configured in src/FlexConnect.pq (flex-odbc;
+    ODBC Driver 18 belongs to the separate baseline artifact), reports
+    DirectQuery support, and is packaged as FlexConnect.pqx. Every build
     installs automatically to the Power BI custom connectors folder.
 
 .PARAMETER OutputName

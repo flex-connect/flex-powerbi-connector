@@ -5,13 +5,12 @@
 // evaluating the file.
 //
 // This query is not packaged into the .mez/.pqx.
-// For trace capture, enable DM tracing and use this same FlexConnect connector.
+// Server and Port are passed to flex-odbc as connection attributes; the
+// current driver still reads the actual endpoint from its registered driver
+// key. The sidecar's catalog model supplies the catalog and schema.
 let
-    Options = [
-        Database = "flex_odbc_test"
-    ],
-    Source = FlexConnect.Contents("localhost,1433", Options),
-    Database = Source{[Name = "flex_odbc_test"]}[Data],
-    Schema = Database{[Name = "dbo"]}[Data]
+    Source = FlexConnect.Contents("127.0.0.1", 8443),
+    Catalog = Source{[Name = "flex_odbc_test"]}[Data],
+    Schema = Catalog{[Name = "dbo"]}[Data]
 in
     Schema

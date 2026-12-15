@@ -4,19 +4,22 @@ A Power BI custom connector based on Microsoft's
 [SqlODBC sample](https://github.com/microsoft/DataConnectors/tree/master/samples/ODBC/SqlODBC),
 adapted for the Flex work.
 
-The active source is **`src/FlexConnect.pq`**. Its production target is:
+The active source is **`src/FlexConnect.pq`**:
 
 - connector and package name: `FlexConnect` / `FlexConnect.pqx`
 - ODBC driver: `flex-odbc`
 - DirectQuery enabled
-- explicit connection keys: `ProtocolType=protobuf`,
-  `TransportEndpoint=https://host:port`; **DSN input is not supported**
+- transport configured on the machine's `ODBCINST.INI` driver key
+  (`ProtocolType=protobuf`, `TransportEndpoint=https://host:port`, TLS
+  material); the connection string carries `Driver=flex-odbc` plus the
+  `Server`/`Port` attributes entered in Get Data; **DSN input is not
+  supported**
 - authentication: connector credentials (username/password; API key/OAuth2
   later)
 
-> The current source is still the SQL Server test build (`ODBC Driver 18`,
-> `Server=host,port`, `Database`). Retargeting to flex-odbc and its connection
-> keys is the remaining step before production use.
+> `ODBC Driver 18 for SQL Server` is the **baseline**, not the connector
+> target. It is used only by `Build-BaselineConnector.ps1` to capture the
+> reference ODBC Driver Manager trace.
 
 ## Build
 
@@ -56,43 +59,40 @@ Power BI Desktop must allow unsigned extensions while developing:
 
 ## Using the connector
 
-> This describes the current SQL Server test build. The production target is
-> flex-odbc with an explicit `https://host:port` endpoint and no DSN.
-
 **Get Data > Other > FlexConnect (Custom)**.
+
+The connector asks for **Server** and **Port** and passes them to flex-odbc as
+`Server` and `Port` connection-string attributes. The current driver still
+reads the actual endpoint from the machine's `ODBCINST.INI` driver key, so the
+registered `TransportEndpoint` remains authoritative; a per-connection
+endpoint override is a flex-odbc TODO.
 
 | Field | Value |
 | --- | --- |
-| Server | `host,port`, for the local container `localhost,1433` |
-| Advanced options → Database | e.g. `flex_odbc_test` |
-| Authentication | **Username and password** (`sa`) or Windows |
+| Server | Sidecar host name, e.g. `127.0.0.1` |
+| Port | Sidecar TLS port, e.g. `8443` |
+| Authentication | **Username and password**, or Windows |
 
-The sample takes the port inside the `Server` field (`Server=host,port`); there
-is no separate Port input and no `Port` connection-string keyword.
-
-> The current connector is fixed to the SQL Server ODBC driver so it can
-> produce the baseline DM trace. To target flex-odbc later, change
-> `Config_DriverName` and adjust the connection string keys in
-> `src/FlexConnect.pq`.
+Navigator then shows the sidecar hierarchy (for the sample sidecar:
+`flex_odbc_test` > `dbo`), and the connector uses the driver's reported
+catalog/schema/quote metadata.
 
 ## Baseline trace capture
 
 The trace connector is Microsoft's SqlODBC sample, built by
 `Build-BaselineConnector.ps1`; it appears in Power BI as **SqlODBC Sample (Custom)**.
-It is separate from the `FlexConnect` development connector (also currently a
-Driver 18 test build).
+It is separate from the `FlexConnect` connector, which targets flex-odbc.
 
-0. `./scripts/Build-BaselineConnector.ps1 -Install`
-1. `./scripts/Start-Trace.ps1 -DeleteOld`
-   - by default old `SQL.LOG` / `flex-odbc*.log` files are archived;
-     `-DeleteOld` removes them
-2. Fully close and reopen Power BI Desktop.
-3. Connect with **SqlODBC Sample (Custom)** to `localhost,1433`, database
-   `flex_odbc_test`, in **DirectQuery** mode.
-4. Close Power BI Desktop.
-5. `./scripts/Stop-Trace.ps1`
-   - restores tracing and keeps only Power BI processes
-   - writes `build\traces\power-bi-<timestamp>.log`
+1. `./scripts/Build-BaselineConnector.ps1 -Install`
+2. `./scripts/Trace-PowerBI.ps1`
+   - stops any running Power BI Desktop
+   - deletes old raw trace/log files
+   - starts ODBC Driver Manager tracing
+   - launches Power BI Desktop and waits for it to exit
+   - restores tracing and writes `build\traces\power-bi-<timestamp>.log`
+3. In the launched Power BI, connect with **SqlODBC Sample (Custom)** to
+   `localhost,1433`, database `flex_odbc_test`, in **DirectQuery** mode.
+4. Close Power BI Desktop; the script finishes and saves the cleaned log.
 
 The cleaned log is ready to hand to flex-odbc.
 
@@ -110,8 +110,7 @@ flex-powerbi-connector/
   scripts/
     Build-Connector.ps1             Build + install FlexConnect.pqx
     Build-BaselineConnector.ps1     Build SqlODBCBaseline.mez (-Install to install)
-    Start-Trace.ps1                 Archive old logs and start DM tracing
-    Stop-Trace.ps1                  Stop tracing, clean log, save to build\traces
+    Trace-PowerBI.ps1               Stop Power BI, trace, launch, wait, save
   docs/
     trace-capture.md       Capture procedure
     auth-kinds.md          Future OAuth/Aad note
@@ -133,6 +132,14 @@ flex-powerbi-connector/
 - Stale build output from the removed experiments (`build\Flex*`,
   `build\FlexOdbc*`, `build\FlexTrace*`, `build\reference-databricks`) is safe
   to delete. `build\FlexConnect*` and `build\SqlODBCBaseline*` are current.
+
+## Future work
+
+- flex-odbc per-connection endpoint override: consume the `Server`/`Port`
+  values from Get Data (or a composed `TransportEndpoint`) so the dialog
+  selects the sidecar. Today the registered driver-key endpoint is
+  authoritative.
+- Additional authentication kinds; see `docs/auth-kinds.md`.
 
 ## License
 

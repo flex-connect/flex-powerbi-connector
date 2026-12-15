@@ -4,8 +4,9 @@
 
 - `FlexConnect.pq` — the connector used by `Build-Connector.ps1`. It is
   Microsoft's [SqlODBC sample](https://github.com/microsoft/DataConnectors/tree/master/samples/ODBC/SqlODBC)
-  adapted to the name `FlexConnect`, the `"ODBC Driver 18 for SQL Server"` ODBC
-  driver, and an optional `Database` setting.
+  adapted to the name `FlexConnect` and the `"flex-odbc"` ODBC driver. flex-odbc
+  reads its endpoint and TLS configuration from the registered driver key, so
+  the connector takes no connection parameters.
 - `FlexConnect.proj` — Power Query SDK project for `FlexConnect.pq`.
 - `Diagnostics.pqm` — minimal no-op diagnostics module; `EnableTraceOutput`
   therefore has no effect in this build.
