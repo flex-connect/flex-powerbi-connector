@@ -1,8 +1,12 @@
 # Third-party notices
 
+This project is licensed under the Apache License 2.0 (see
+[LICENSE](LICENSE)). The third-party components below retain their original
+licenses.
+
 ## Microsoft DataConnectors — SqlODBC sample
 
-The connector in `src/FlexSample.pq` is adapted from Microsoft's SqlODBC
+The connector in `src/FlexConnect.pq` is adapted from Microsoft's SqlODBC
 sample:
 
 - Source: https://github.com/microsoft/DataConnectors/tree/master/samples/ODBC/SqlODBC
@@ -43,6 +47,6 @@ terms and Microsoft copyright notice above apply to that material.
 
 ## Icons and other files
 
-The `Flex*.png` icons, PowerShell scripts, documentation, and the minimal
+The `FlexConnect*.png` icons, PowerShell scripts, documentation, and the minimal
 `src/Diagnostics.pqm` were created for this project and are covered by the
-repository's MIT license.
+repository's Apache License 2.0 (see [LICENSE](LICENSE)).

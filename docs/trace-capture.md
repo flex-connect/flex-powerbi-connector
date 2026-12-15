@@ -1,107 +1,81 @@
 # Capturing a Power BI ODBC Driver Manager trace
 
-The `Flex` connector is built from `src/FlexSample.pq` (the Microsoft SqlODBC
-sample) with `Config_DriverName = "SQL Server"`. The ODBC Driver Manager records
-every call between Power BI's M engine and the driver, including the connection
-string, `SQLGetInfo` items, metadata query arguments, prepared SQL, bound
-buffers, and return codes.
+The baseline connector is Microsoft's SqlODBC sample, built by
+`Build-BaselineConnector.ps1` with `Config_DriverName = "ODBC Driver 18 for SQL Server"`
+and installed as `SqlODBCBaseline.mez`. It is separate from the `FlexConnect`
+connector, which targets `flex-odbc`. The Driver Manager records every call
+between Power BI's M engine and the driver, including the connection string,
+`SQLGetInfo` items, metadata query arguments, prepared SQL, bound buffers, and
+return codes.
 
 That log is the specification for the flex-odbc simulator: it shows what Power
 BI expects a driver to implement, in the order Power BI calls it.
 
-## 0. Build the trace connector
+## 1. Build the baseline connector
 
 ```powershell
-./scripts/Build-Connector.ps1
+./scripts/Build-BaselineConnector.ps1 -Install
 ```
 
-This builds and installs `Flex.pqx` to the Power BI custom connectors folder
-(the known Documents folder, which may be OneDrive). There is only one
-connector now.
+This downloads the pinned SqlODBC sample, applies only the environment deltas
+(the driver name and, for a local self-signed SQL Server certificate, the trust
+keyword), and installs `SqlODBCBaseline.mez` to the Power BI custom connectors
+folder. It appears in Power BI as **SqlODBC Sample (Custom)**.
 
-## 1. Enable tracing
+## 2. Run a trace session
 
 ```powershell
-./scripts/Enable-Trace.ps1
+./scripts/Trace-PowerBI.ps1
 ```
 
-By default this writes the trace settings for the current user:
+The script does the whole capture:
 
-```text
-HKCU\Software\ODBC\ODBC.INI\ODBC
-  Trace         = 1
-  TraceFile     = %TEMP%\flex-odbc-dm-trace-<timestamp>.log
-  TraceDll      = %WINDIR%\System32\odbctrac.dll
-  TraceAutoStop = 1
-```
+1. stops any running Power BI Desktop and its Mashup containers;
+2. deletes old raw trace/log files;
+3. starts ODBC Driver Manager tracing in `HKCU` (use `-Scope Machine` from an
+   elevated shell when needed);
+4. launches Power BI Desktop;
+5. waits until Power BI exits;
+6. restores the previous tracing settings and writes the cleaned log to
+   `build\traces\power-bi-<timestamp>.log`.
 
-Before writing the settings, the script cleans the target trace directory: the
-current `TraceFile`, `SQL.LOG`, and `flex-odbc*.log/trc` files are moved to
-`%TEMP%\flex-odbc-trace-archive-<timestamp>` by default. Use `-DeleteOld` to
-delete them instead, or `-KeepOld` to skip cleanup.
+In the launched Power BI, connect with **SqlODBC Sample (Custom)** to
+`localhost,1433`, database `flex_odbc_test`, and exercise the session, then
+close Power BI to finish the capture.
 
-Power BI Desktop is 64-bit, so the `x64` trace DLL is used. Use
-`-Architecture x86` only for 32-bit clients, and `-Scope Machine` when the
-application runs under a different user identity or you need tracing for all
-users (requires an elevated shell).
+Useful options:
 
-The Driver Manager reads these values when an ODBC application starts.
-**Close Power BI Desktop before enabling tracing and reopen it afterwards.**
+| Option | Meaning |
+| --- | --- |
+| `-TraceFile <path>` | Raw trace path (default `%TEMP%\flex-odbc-dm-trace-*.log`) |
+| `-Scope User\|Machine` | HKCU (default) or HKLM tracing |
+| `-Architecture x64\|x86` | Trace DLL (default x64) |
+| `-PowerBIPath <exe>` | Explicit PBIDesktop.exe if auto-detection fails |
+| `-LaunchTimeoutSeconds <n>` | Wait for Power BI to appear (default 180) |
+| `-OutputDirectory <path>` | Cleaned-log folder (default `build\traces`) |
 
-## 2. Run a session
+## 3. Session coverage
 
 Use a fresh `.pbix` and keep the session focused. Each of these exercises a
 different part of the driver surface:
 
-1. **Connect** — Get Data > Other > Flex (Custom), Server `localhost,1433`,
-   Database `flex_odbc_test`, SQL Server authentication. This captures
-   environment and connection setup.
-2. **Navigator metadata** — expand the database, `dbo`, and the table list.
-   This captures `SQLTables`, `SQLColumns`, `SQLGetTypeInfo` and friends.
-3. **Import** — load one table with a few thousand rows. This captures
-   prepared statements, binding, fetch, and `SQLGetData`.
-4. **DirectQuery** — create a report in DirectQuery mode and add a visual.
-   This captures the folding/query path and statement reuse.
-5. **Cancel** — start a long query and cancel it. This captures `SQLCancel`,
+1. **Connect** — environment and connection setup.
+2. **Navigator metadata** — expand the catalog/schema/table tree; captures
+   `SQLTables`, `SQLColumns`, `SQLGetTypeInfo`, and friends.
+3. **Import** — load one table with a few thousand rows; prepared statements,
+   binding, fetch, and `SQLGetData`.
+4. **DirectQuery** — create a report in DirectQuery mode and add a visual;
+   captures the folding/query path and statement reuse.
+5. **Cancel** — start a long query and cancel it; captures `SQLCancel`,
    statement close, and connection reuse.
-6. **Error path** — point the connector at a bad database or use bad
-   credentials. This captures `SQLGetDiagRec`, `SQLGetDiagField`, and error
-   handling.
+6. **Error path** — bad database or credentials; captures `SQLGetDiagRec`,
+   `SQLGetDiagField`, and error handling.
 
-Do not run a trace while doing unrelated ODBC work if you want a clean log; the
-Driver Manager traces every ODBC application in the selected scope.
+Do not run unrelated ODBC work during the trace; the Driver Manager traces
+every ODBC application in the selected scope. The cleaned log keeps only
+Power BI blocks (`Microsoft.Mashu`, `pbidesktop`).
 
-## 3. Stop and summarize
-
-Close Power BI Desktop first so the last connection closes and the file is
-flushed, then:
-
-```powershell
-./scripts/Disable-Trace.ps1 -Summarize
-```
-
-The summary lists the most frequent ODBC entry points. Pass an explicit file if
-you moved or renamed the log:
-
-```powershell
-./scripts/Disable-Trace.ps1 -TraceFile C:\temp\pbi-odbc.log -Summarize
-```
-
-## 4. Analyze the trace
-
-```powershell
-./scripts/Analyze-Trace.ps1 -TraceFile <path> -Top 40 -OutputPath .\traces\analysis.txt
-```
-
-The analyzer reports entry-point counts, return codes, error exits, DIAG
-messages, `SQLGetInfo` items, and distinct SQL text from `SQLPrepareW` /
-`SQLExecDirectW`. Use it to prioritize what the flex-odbc simulator must
-implement.
-
-The report is as sensitive as the trace: it can contain SQL literals and
-metadata.
-
-## 5. What to expect in the log
+## 4. What to expect in the log
 
 The Driver Manager writes `ENTER`/`EXIT` pairs. Typical functions for a Power BI
 session include:
@@ -116,35 +90,11 @@ session include:
 | Cleanup/cancel | `SQLFreeStmt`, `SQLCloseCursor`, `SQLCancel`, `SQLResetStmt` |
 | Diagnostics | `SQLGetDiagRecW`, `SQLGetDiagFieldW` |
 
-The trace also records the attribute values behind the calls: info types passed
-to `SQLGetInfoW`, SQL text passed to `SQLPrepareW`/`SQLExecDirectW`, buffer
-types and sizes in `SQLBindCol`, and the return code of each call.
+The trace records the attribute values behind the calls: info types passed to
+`SQLGetInfoW`, SQL text passed to `SQLPrepareW`/`SQLExecDirectW`, buffer types
+and sizes in `SQLBindCol`, and the return code of each call.
 
-A connection-only smoke trace looks like this (from the SQL Server driver on
-this machine):
-
-```text
-pwsh.exe  ENTER SQLAllocHandle
-        SQLSMALLINT                  1 <SQL_HANDLE_ENV>
-        SQLHANDLE           0x0000000000000000
-        SQLHANDLE *         0x00000258992CC930
-
-pwsh.exe  EXIT  SQLAllocHandle  with return code 0 (SQL_SUCCESS)
-        ...
-
-pwsh.exe  ENTER SQLDriverConnectW
-        HDBC                0x000002589407CE20
-        HWND                0x0000000000000000
-        WCHAR *             0x00007FFE5B5DE0A8 [      -3] "******\ 0"
-        SWORD                       -3
-        ...
-
-pwsh.exe  EXIT  SQLDriverConnectW  with return code -1 (SQL_ERROR)
-        ...
-        DIAG [28000] [Microsoft][ODBC SQL Server Driver][SQL Server]Login failed for user 'sa'. (18456)
-```
-
-## 6. Security warning
+## 5. Security warning
 
 > **Treat every trace as sensitive.** On this machine the Driver Manager masks
 > the `SQLDriverConnectW` string as `******`, but other DM versions and other
@@ -154,34 +104,26 @@ pwsh.exe  EXIT  SQLDriverConnectW  with return code -1 (SQL_ERROR)
 Before sharing a trace, redact:
 
 - `UID=` and `PWD=` values in `SQLDriverConnectW` if they appear;
-- any bearer tokens or OAuth2 properties if you later trace the flex connector;
+- any bearer tokens or OAuth2 properties if you later trace the FlexConnect connector;
 - customer data that appears in SQL literals.
 
 Delete the raw log when the simulator work is finished.
 
-## 7. Feeding the simulator
+## 6. Feeding the simulator
 
-Recommended workflow:
+Hand the cleaned log in `build\traces\` to the flex-odbc repository. The
+simulator and its conformance tests live there; this repository only produces
+the baseline capture.
 
-1. Capture one trace per scenario above into separate files.
-2. Keep a short notes file per trace: which table, which report, what failed.
-3. Build a fake ODBC driver DLL that implements the entry points in the union
-   of the traces, logs its arguments, and returns the minimum results Power BI
-   needs to proceed.
-4. Diff the fake driver's observed call sequence against the real SQL Server
-   trace. Any call the fake driver does not expect is a missing requirement.
-5. Implement the same sequence in flex-odbc's ODBC layer and re-run with the
-   driver name changed to `flex-odbc`.
+## 7. If no trace file appears
 
-## 8. If no trace file appears
-
-- Confirm Power BI Desktop was fully closed before `Enable-Trace.ps1` and
-  restarted after it.
+- Confirm `Trace-PowerBI.ps1` actually launched Power BI and that the process
+  appeared before you connected.
 - Use `-Scope Machine` from an elevated shell if Power BI runs under another
   identity or user-scope tracing is not picked up.
 - Confirm the trace directory is writable by the Power BI process.
-- Check `TraceDll` points at an existing `odbctrac.dll` for the client
+- Check that the script reports a valid `odbctrac.dll` for the client
   architecture.
 - Power BI Desktop's custom connector cache can survive reinstalls. If the
-  connector does not appear as `(Custom)`, remove the `.pqx` from the custom
-  connectors folder, restart Power BI, and copy it back.
+  connector does not appear as `(Custom)`, remove the `.mez`/`.pqx` from the
+  custom connectors folder, restart Power BI, and copy it back.

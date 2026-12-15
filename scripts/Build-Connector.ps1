@@ -1,19 +1,20 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Build and install the Flex Power BI connector.
+    Build and install the FlexConnect Power BI connector.
 
 .DESCRIPTION
-    Single connector source, src/FlexSample.pq, adapted from Microsoft's
+    Single connector source, src/FlexConnect.pq, adapted from Microsoft's
     SqlODBC sample:
     https://github.com/microsoft/DataConnectors/tree/master/samples/ODBC/SqlODBC
 
-    The connector uses the installed SQL Server ODBC driver ("SQL Server"),
-    reports DirectQuery support, and is packaged as Flex.pqx. Every build
+    The connector uses the driver configured in src/FlexConnect.pq (flex-odbc;
+    ODBC Driver 18 belongs to the separate baseline artifact), reports
+    DirectQuery support, and is packaged as FlexConnect.pqx. Every build
     installs automatically to the Power BI custom connectors folder.
 
 .PARAMETER OutputName
-    Package base name. Default: Flex.
+    Package base name. Default: FlexConnect.
 
 .PARAMETER Version
     Version string written into the manifest. Default: 1.0.0.
@@ -26,11 +27,11 @@
     ./scripts/Build-Connector.ps1
 
 .EXAMPLE
-    ./scripts/Build-Connector.ps1 -OutputName Flex -Destination C:\temp\connectors
+    ./scripts/Build-Connector.ps1 -OutputName FlexConnect -Destination C:\temp\connectors
 #>
 [CmdletBinding()]
 param(
-    [string] $OutputName = "Flex",
+    [string] $OutputName = "FlexConnect",
     [string] $Version = "1.0.0",
     [string] $Destination
 )
@@ -40,7 +41,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $buildRoot = Join-Path $repoRoot "build"
 $sourceDir = Join-Path $repoRoot "src"
-$entryPoint = "FlexSample.pq"
+$entryPoint = "FlexConnect.pq"
 
 function Find-MakePqx {
     param([string] $RepoRoot)
@@ -72,6 +73,19 @@ so the extension downloads its tools.
 "@
 }
 
+function Get-CustomConnectorsFolder {
+    # Power BI Desktop looks in "<Documents>\Power BI Desktop\Custom
+    # Connectors" first and only falls back to the legacy
+    # "<Documents>\Microsoft Power BI Desktop\Custom Connectors" when the
+    # first folder does not exist. If both exist, the first one wins and the
+    # legacy folder is ignored.
+    $documents = [Environment]::GetFolderPath("MyDocuments")
+    $preferred = Join-Path $documents "Power BI Desktop\Custom Connectors"
+    $legacy = Join-Path $documents "Microsoft Power BI Desktop\Custom Connectors"
+    if (Test-Path $preferred) { return $preferred }
+    return $legacy
+}
+
 function Install-Package {
     param(
         [string] $PqxPath,
@@ -81,15 +95,14 @@ function Install-Package {
     $targetDir = if ($Destination) {
         $Destination
     } else {
-        $documents = [Environment]::GetFolderPath("MyDocuments")
-        Join-Path $documents "Microsoft Power BI Desktop\Custom Connectors"
+        Get-CustomConnectorsFolder
     }
 
     New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
     $target = Join-Path $targetDir (Split-Path -Leaf $PqxPath)
     Copy-Item -Path $PqxPath -Destination $target -Force
     Write-Host ("Installed {0}" -f $target) -ForegroundColor Green
-    Write-Host "Get Data > Other > $([IO.Path]::GetFileNameWithoutExtension($PqxPath)) (Custom)"
+    Write-Host "Get Data > Other > FlexConnect (Custom)"
 }
 
 $makePqx = Find-MakePqx -RepoRoot $repoRoot
@@ -111,22 +124,22 @@ if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
 Remove-Item $mezPath, $pqxPath -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
-# The sample's entry point is FlexSample.pq; package it as Flex.pq.
-Copy-Item (Join-Path $sourceDir $entryPoint) (Join-Path $stageDir "Flex.pq")
+# Stage the connector source as the package entry point.
+Copy-Item (Join-Path $sourceDir $entryPoint) (Join-Path $stageDir "FlexConnect.pq")
 
 # Stage the icons and PowerShell Query modules the connector loads.
 Get-ChildItem $sourceDir -File |
-    Where-Object { $_.Name -like "Flex*.png" -or $_.Extension -eq ".pqm" } |
+    Where-Object { $_.Name -like "FlexConnect*.png" -or $_.Extension -eq ".pqm" } |
     Copy-Item -Destination $stageDir
 
-# Optional resource file; labels are hardcoded in FlexSample.pq, so this is
+# Optional resource file; labels are hardcoded in FlexConnect.pq, so this is
 # included only if present.
 $resourceFile = Join-Path $sourceDir "resources.resx"
 if (Test-Path $resourceFile) {
     Copy-Item $resourceFile $stageDir
 }
 
-$pqFile = Join-Path $stageDir "Flex.pq"
+$pqFile = Join-Path $stageDir "FlexConnect.pq"
 $text = Get-Content $pqFile -Raw
 $text = $text -replace '\[Version = "[^"]+"', "[Version = `"$Version`""
 Set-Content -Path $pqFile -Value $text -Encoding utf8NoBOM

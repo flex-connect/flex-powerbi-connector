@@ -11,6 +11,7 @@ traces/*
 
 # IDE / local tooling
 .vs/
-.vscode/.ropeproject/
+.vscode/
+.ropeproject/
 *.user
 .claude/settings.local.json
