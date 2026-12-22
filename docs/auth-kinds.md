@@ -1,8 +1,10 @@
 # Auth kinds: keep OAuth and Aad as separate connectors
 
-**Status:** future note. The current sample-based `FlexConnect` connector supports
-only `UsernamePassword` and `Windows`. This decision applies when OAuth/Aad
-support is added.
+**Status:** implemented 2026-12-22. `FlexConnect` offers `UsernamePassword`,
+`Windows`, `Key`, and `OAuth` (default profile only); `FlexConnectOAuth` offers
+`OAuth`, `Key`, and `UsernamePassword` with a selectable profile;
+`FlexConnectAad` offers `Aad`, `UsernamePassword`, and `Key` with a selectable
+profile. All three kinds live in `src/FlexConnect.pq`.
 
 Originally decided 2026-12-11.
 
@@ -42,17 +44,56 @@ connectors.
 
 ## Decision
 
-Keep two data source Kinds until Microsoft ships multi-kind selection:
+Keep separate data source Kinds until Microsoft ships multi-kind selection:
 
-| Connector | Kind | Authentication |
-| --- | --- | --- |
-| FlexConnect (current sample) | `FlexConnect` | `UsernamePassword`, `Windows` |
-| FlexConnect OAuth (future) | `FlexConnect` | `OAuth`, `UsernamePassword`, `Key` |
-| FlexConnect Entra ID (future) | `FlexConnectAad` | `Aad`, `UsernamePassword`, `Key` |
+| Connector | Kind | Authentication | Profile |
+| --- | --- | --- | --- |
+| FlexConnect | `FlexConnect` | `UsernamePassword`, `Windows`, `Key`, `OAuth` | optional; the OAuth flow always uses the default profile |
+| FlexConnect OAuth 2.0 | `FlexConnectOAuth` | `OAuth`, `Key`, `UsernamePassword` | required |
+| FlexConnect Entra ID | `FlexConnectAad` | `Aad`, `UsernamePassword`, `Key` | required |
 
-The current sample lives in `src/FlexConnect.pq`. Adding OAuth/Aad means adding
-these authentication kinds and the separate `FlexConnectAad` Kind if the host
-still honors only the first kind.
+All three kinds live in `src/FlexConnect.pq` and ship in one `FlexConnect.pqx`,
+the way the certified Starburst connector ships `StarburstPresto` and
+`StarburstAad` in one package. There is no anonymous kind and no
+client-certificate authentication.
+
+## Chosen OAuth design
+
+The connector acquires its own token. `StartLogin` discovers the authorization
+and token endpoints from the profile's OpenID configuration and runs the
+authorization code flow with PKCE as a public client; `FinishLogin` and
+`Refresh` exchange the code and the refresh token. The resulting access token
+is passed to flex-odbc as a bearer `AccessToken`, so the sidecar does not need
+to advertise OAuth2 provider metadata, and the connector never sends the
+sidecar-owned `OAuth2*` provider keys.
+
+Host-driven OAuth2 (the sidecar's `FLEX_ODBC_TRINO_OAUTH2_*` provider metadata
+and the host's own token acquisition) is not used.
+
+## Profiles and the data source path
+
+End users never type provider settings. The developer configures named profiles
+in `src/OAuthProfiles.pqm` (issuer or discovery URL, public client ID, scope,
+Entra tenant and resource, and optional explicit endpoints), and the user picks
+one from a dropdown.
+
+The credential-time functions — `StartLogin`, `Refresh`, and the Aad
+`AuthorizationUri` and `Resource` — receive only the data source path, which
+contains the required parameters of the data source function. Optional
+parameters are excluded from it. That is why:
+
+- the Advanced options record is a required parameter, so `TestConnection` and
+  the credential-time functions can read the connection string and the explicit
+  override fields from the path;
+- the profile is a required parameter on `FlexConnectOAuth` and
+  `FlexConnectAad`, so a selected profile reaches those functions;
+- the profile is optional on `FlexConnect`, where it cannot reach them. That
+  kind's OAuth flow always uses the default profile, and selecting another one
+  is an error rather than a silent fallback.
+
+The explicit `OAuthIssuer`, `OAuthClientId`, `OAuthScope`, `AadTenantId`, and
+`AadResource` fields of the options record override the selected profile. They
+are not declared in the type, so they never appear in the dialog.
 
 ## Revisit when
 
@@ -62,7 +103,7 @@ still honors only the first kind.
 If that happens, move the `Aad` entry into the `FlexConnect` `Authentication`
 record and remove the `FlexConnectAad` shared function/record. No
 connection-layer change is needed: both end in a credential record the connector
-maps to `OAuth2AccessToken`.
+maps to `AccessToken`.
 
 ## Sources
 

@@ -1,7 +1,7 @@
 # Capturing a Power BI ODBC Driver Manager trace
 
 The baseline connector is Microsoft's SqlODBC sample, built by
-`Build-BaselineConnector.ps1` with `Config_DriverName = "ODBC Driver 18 for SQL Server"`
+`Build-SqlODBCConnector.ps1` with `Config_DriverName = "ODBC Driver 18 for SQL Server"`
 and installed as `SqlODBCBaseline.mez`. It is separate from the `FlexConnect`
 connector, which targets `flex-odbc`. The Driver Manager records every call
 between Power BI's M engine and the driver, including the connection string,
@@ -14,7 +14,7 @@ BI expects a driver to implement, in the order Power BI calls it.
 ## 1. Build the baseline connector
 
 ```powershell
-./scripts/Build-BaselineConnector.ps1 -Install
+./scripts/Build-SqlODBCConnector.ps1 -Install
 ```
 
 This downloads the pinned SqlODBC sample, applies only the environment deltas

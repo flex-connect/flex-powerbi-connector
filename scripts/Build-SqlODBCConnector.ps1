@@ -38,10 +38,10 @@
     Download cache. Default: build/upstream/DataConnectors/<commit>/...
 
 .EXAMPLE
-    ./scripts/Build-BaselineConnector.ps1
+    ./scripts/Build-SqlODBCConnector.ps1
 
 .EXAMPLE
-    ./scripts/Build-BaselineConnector.ps1 -Install
+    ./scripts/Build-SqlODBCConnector.ps1 -Install
 #>
 [CmdletBinding()]
 param(

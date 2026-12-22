@@ -1,0 +1,64 @@
+// OAuth 2.0 and Microsoft Entra ID profiles for the FlexConnect connector.
+//
+// A profile is a named set of public-client settings. End users pick a profile
+// in Get Data; they never type an issuer, client ID, scope, tenant, or
+// resource. To add a profile, add a field to Profiles below and rebuild the
+// package: scripts/Build-Connector.ps1 stages every *.pqm in src.
+//
+// Profile fields (all optional unless noted):
+//
+//   Issuer                       OIDC issuer URL. The authorization and token
+//                                endpoints are discovered from
+//                                <Issuer>/.well-known/openid-configuration.
+//   DiscoveryUrl                 Discovery document URL, when it is not the
+//                                issuer's well-known location.
+//   ClientId                     Public client ID. Required for OAuth 2.0.
+//   Scope                        Space-delimited scopes. Defaults to openid.
+//   AuthorizationEndpoint        Explicit endpoints for a provider without
+//   TokenEndpoint                OIDC discovery. Both are required to skip
+//                                discovery.
+//   DeviceAuthorizationEndpoint  Reserved. The connector uses the
+//                                authorization code flow with PKCE.
+//   TenantId                     Entra tenant. Defaults to common.
+//   Resource                     Entra Application ID URI. Required for
+//                                Entra ID.
+//
+// Safe to bake: issuer URL, public client ID, scope, authorization/token/
+// discovery endpoints, tenant ID, resource (Application ID URI), and the
+// redirect URI. The connector's redirect URI is the Power Query constant
+// https://oauth.powerbi.com/views/oauthredirect.html (FlexConnect.pq
+// OAuthRedirectUri); the IdP's public client must allow it.
+//
+// Never put a client secret, token, private key, password, or PKCE verifier in
+// this file: the connector is a public client, and the package is readable by
+// everyone who installs it. Do not bake the confidential test-stack client
+// flex-odbc-trino or its secret.
+[
+    // The profile FlexConnect and FlexConnect (OAuth 2.0) use when the caller
+    // does not select one.
+    DefaultProfile = "keycloak-dev",
+
+    // The profile FlexConnect (Entra ID) uses when the caller does not select
+    // one.
+    DefaultAadProfile = "entra-example",
+
+    Profiles = [
+        // The local flex-odbc-trino test stack: Keycloak realm "trino" over
+        // HTTPS with the public client flex-odbc-trino-public. The test CA
+        // (tests/flex-odbc-trino/generated/certs/ca.pem) must be trusted by
+        // the machine for Power BI Desktop to reach it.
+        #"keycloak-dev" = [
+            Issuer = "https://localhost:8180/realms/trino",
+            ClientId = "flex-odbc-trino-public",
+            Scope = "openid"
+        ],
+
+        // Replace the resource with the Application ID URI of the resource
+        // application that protects your endpoint, and the tenant with your
+        // tenant ID or domain name when you do not want the common endpoint.
+        #"entra-example" = [
+            TenantId = "common",
+            Resource = "api://00000000-0000-0000-0000-000000000000"
+        ]
+    ]
+]
