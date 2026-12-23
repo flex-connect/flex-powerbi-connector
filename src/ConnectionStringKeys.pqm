@@ -1,0 +1,77 @@
+// Connection string keys for the Advanced options field (ExtraConnectionString).
+//
+// This file is the connection-string counterpart of OAuthProfile.pqm: it holds
+// the developer-configured whitelist for the bundled build.
+//
+// A generic/shipped FlexConnect build should ship an EMPTY whitelist:
+//
+//     Keys = {}
+//
+// With an empty list, ExtraConnectionString rejects every key. The list below
+// is the test-stack profile for the local flex-odbc-trino ODBC driver
+// (tests/flex-odbc-trino in the sidecar repository), so the connector can be
+// tested against that driver. Edit this file and rebuild the package to change
+// the whitelist.
+//
+// Only non-credential flex-odbc-trino driver keys that cannot bypass the
+// connector's TLS/credential model belong here:
+// - TLS trust (server trust; non-secret): SSLTrustStorePath, SSLTrustStoreType,
+//   SSLUseSystemTrustStore. SSLTrustStorePassword is a secret and is excluded.
+//   SSLVerification, HostnameInCertificate, and SSLKeyStore* are excluded
+//   because they weaken or alter TLS, or configure client-certificate auth.
+// - Kerberos (Windows/Kerberos authentication): only KerberosRemoteServiceName.
+//   The connector requires it for the Windows kind and the flex-odbc-trino
+//   sidecar requires it for INTEGRATED authentication. The other Kerberos
+//   keys (KerberosPrincipal, KerberosConfigPath, KerberosKeytabPath,
+//   KerberosCredentialCachePath, KerberosUseCanonicalHostname,
+//   KerberosServicePrincipalPattern, KerberosDelegation) are NOT exposed
+//   here: Power BI cannot pass Kerberos credentials or tickets to the sidecar
+//   ("Use the current credentials" sends only Trusted_Connection=Yes, and
+//   "User alternate credentials" username/password is ignored for Kerberos).
+//   The sidecar authenticates with its own JVM Kerberos configuration
+//   (krb5.conf, keytab, ccache, principal) from the sidecar --config
+//   defaults; configure them on the sidecar side.
+// - Proxy: HttpProxy, SocksProxy.
+// - Catalog/schema defaults: Catalog, Schema (Schema requires Catalog).
+//
+// Never accepted here: keys covered by the main dialog or the credential
+// dialog (Driver, DSN, Server, Host, Port, SSL, SSLEnabled, UID/User,
+// PWD/Password, Trusted_Connection, Integrated Security, AccessToken, ApiKey*,
+// Certificate*, ExternalAuthentication, ExtraHeaders,
+// ExtraCredential.*, the sidecar-owned OAuth2* keys, SAVEFILE), secrets
+// (SSLTrustStorePassword, SSLKeyStorePassword), keys that weaken TLS
+// (SSLVerification, HostnameInCertificate, SSLKeyStore*), keys the sidecar
+// forces (ValidateConnection), the host SQL-normalization override
+// (SqlDialect), the driver-key-only values (ProtocolType, Transport*, Sidecar*,
+// Setup*, TraceFile, SqlGetInfo.*), and Trino JDBC session/client properties
+// (ApplicationNamePrefix, ClientInfo, ClientTags, TraceToken, TimeZone,
+// Locale, QueryMaxLength, Roles, SessionProperties, ResourceEstimates,
+// ExplicitPrepare, Timeout, Encoding, DisallowLocalRedirect, SqlPath,
+// Compression, DisableCompression, AssumeLiteral*,
+// AssumeNullCatalogMeansCurrentCatalog, Source) — configure those on the
+// sidecar/Trino side.
+//
+// Note: with an empty whitelist, Windows/Kerberos authentication fails the
+// connector's "requires KerberosRemoteServiceName" check unless that auth kind
+// is hidden or disabled in the generic build. The test profile includes
+// KerberosRemoteServiceName so Windows/Kerberos works there.
+[
+    Keys = {
+        // TLS trust (server trust; non-secret)
+        "SSLTrustStorePath",
+        "SSLTrustStoreType",
+        "SSLUseSystemTrustStore",
+
+        // Kerberos (Windows/Kerberos authentication): required by the
+        // connector and the sidecar; the sidecar owns the Kerberos identity.
+        "KerberosRemoteServiceName",
+
+        // Proxy
+        "HttpProxy",
+        "SocksProxy",
+
+        // Catalog and schema defaults
+        "Catalog",
+        "Schema"
+    }
+]

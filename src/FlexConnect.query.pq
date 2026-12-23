@@ -9,10 +9,9 @@
 // current driver still reads the actual endpoint from its registered driver
 // key. The sidecar's catalog model supplies the catalog and schema.
 //
-// The Advanced options record is a required parameter, because only required
-// parameters are part of the data source path that TestConnection, the OAuth
-// login functions, and the Aad authorization functions read. It carries one
-// field, the connection string (non-credential properties). TLS is always on.
+// The Advanced options record is optional. It carries one field, the
+// connection string (non-credential properties). TLS is always on. OAuth and
+// Entra ID settings come from src/OAuthProfile.pqm.
 let
     Source = FlexConnect.Contents("127.0.0.1", 8443, []),
     Catalog = Source{[Name = "flex_odbc_test"]}[Data],

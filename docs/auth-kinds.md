@@ -1,10 +1,9 @@
 # Auth kinds: keep OAuth and Aad as separate connectors
 
 **Status:** implemented 2026-12-22. `FlexConnect` offers `UsernamePassword`,
-`Windows`, `Key`, and `OAuth` (default profile only); `FlexConnectOAuth` offers
-`OAuth`, `Key`, and `UsernamePassword` with a selectable profile;
-`FlexConnectAad` offers `Aad`, `UsernamePassword`, and `Key` with a selectable
-profile. All three kinds live in `src/FlexConnect.pq`.
+`Windows`, `Key`, and `Aad` (Microsoft Entra ID); `FlexConnectOAuth` offers
+`OAuth`, `Key`, and `UsernamePassword`. Both kinds live in
+`src/FlexConnect.pq` and use the single profile in `src/OAuthProfile.pqm`.
 
 Originally decided 2026-12-11.
 
@@ -48,14 +47,15 @@ Keep separate data source Kinds until Microsoft ships multi-kind selection:
 
 | Connector | Kind | Authentication | Profile |
 | --- | --- | --- | --- |
-| FlexConnect | `FlexConnect` | `UsernamePassword`, `Windows`, `Key`, `OAuth` | optional; the OAuth flow always uses the default profile |
-| FlexConnect OAuth 2.0 | `FlexConnectOAuth` | `OAuth`, `Key`, `UsernamePassword` | required |
-| FlexConnect Entra ID | `FlexConnectAad` | `Aad`, `UsernamePassword`, `Key` | required |
+| FlexConnect | `FlexConnect` | `UsernamePassword`, `Windows`, `Key`, `Aad` | single profile in `src/OAuthProfile.pqm` |
+| FlexConnect (OAuth 2.0) | `FlexConnectOAuth` | `OAuth`, `Key`, `UsernamePassword` | single profile in `src/OAuthProfile.pqm` |
 
-All three kinds live in `src/FlexConnect.pq` and ship in one `FlexConnect.pqx`,
+Both kinds live in `src/FlexConnect.pq` and ship in one `FlexConnect.pqx`,
 the way the certified Starburst connector ships `StarburstPresto` and
-`StarburstAad` in one package. There is no anonymous kind and no
-client-certificate authentication.
+`StarburstAad` in one package. `Aad` is listed first in `FlexConnect` and
+`OAuth` first in `FlexConnectOAuth`, because Power BI may honor only the first
+kind listed. There is no anonymous kind and no client-certificate
+authentication.
 
 ## Chosen OAuth design
 
@@ -70,38 +70,26 @@ sidecar-owned `OAuth2*` provider keys.
 Host-driven OAuth2 (the sidecar's `FLEX_ODBC_TRINO_OAUTH2_*` provider metadata
 and the host's own token acquisition) is not used.
 
-## Profiles and the data source path
+## Profile and the data source path
 
-End users never type provider settings. The developer configures named profiles
-in `src/OAuthProfiles.pqm` (issuer or discovery URL, public client ID, scope,
-Entra tenant and resource, and optional explicit endpoints), and the user picks
-one from a dropdown.
+End users never type or select provider settings. The developer configures the
+single profile in `src/OAuthProfile.pqm` (issuer or discovery URL, public
+client ID, scope, Entra tenant and resource, and optional explicit endpoints).
 
 The credential-time functions — `StartLogin`, `Refresh`, and the Aad
-`AuthorizationUri` and `Resource` — receive only the data source path, which
-contains the required parameters of the data source function. Optional
-parameters are excluded from it. That is why:
-
-- the Advanced options record is a required parameter, so `TestConnection` and
-  the credential-time functions can read the connection string and the explicit
-  override fields from the path;
-- the profile is a required parameter on `FlexConnectOAuth` and
-  `FlexConnectAad`, so a selected profile reaches those functions;
-- the profile is optional on `FlexConnect`, where it cannot reach them. That
-  kind's OAuth flow always uses the default profile, and selecting another one
-  is an error rather than a silent fallback.
-
-The explicit `OAuthIssuer`, `OAuthClientId`, `OAuthScope`, `AadTenantId`, and
-`AadResource` fields of the options record override the selected profile. They
-are not declared in the type, so they never appear in the dialog.
+`AuthorizationUri` and `Resource` — read that profile directly, so they do not
+need anything from the data source path. The data source path therefore
+contains only the required `Server` and `Port` parameters. The Advanced options
+record is optional; keeping it out of the path also lets Power BI enable the
+OAuth Sign in button when the user leaves the connection string blank.
 
 ## Revisit when
 
 - Microsoft documents or announces `OAuth` + `Aad` in one connector, or
 - the host reliably exposes both kinds in the credential dialog.
 
-If that happens, move the `Aad` entry into the `FlexConnect` `Authentication`
-record and remove the `FlexConnectAad` shared function/record. No
+If that happens, move the `OAuth` entry into the `FlexConnect` `Authentication`
+record and remove the `FlexConnectOAuth` shared function/record. No
 connection-layer change is needed: both end in a credential record the connector
 maps to `AccessToken`.
 

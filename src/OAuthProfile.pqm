@@ -1,9 +1,13 @@
-// OAuth 2.0 and Microsoft Entra ID profiles for the FlexConnect connector.
+// OAuth 2.0 and Microsoft Entra ID settings for the FlexConnect connector.
 //
-// A profile is a named set of public-client settings. End users pick a profile
-// in Get Data; they never type an issuer, client ID, scope, tenant, or
-// resource. To add a profile, add a field to Profiles below and rebuild the
-// package: scripts/Build-Connector.ps1 stages every *.pqm in src.
+// This file holds the single profile used by both connectors:
+//
+//   FlexConnect (OAuth 2.0)  uses Issuer/DiscoveryUrl, ClientId, Scope, and
+//                            the optional explicit endpoints.
+//   FlexConnect              uses TenantId and Resource for Entra ID.
+//
+// End users never type these settings. Edit this file and rebuild the package
+// to point the connector at your identity provider.
 //
 // Profile fields (all optional unless noted):
 //
@@ -34,31 +38,18 @@
 // everyone who installs it. Do not bake the confidential test-stack client
 // flex-odbc-trino or its secret.
 [
-    // The profile FlexConnect and FlexConnect (OAuth 2.0) use when the caller
-    // does not select one.
-    DefaultProfile = "keycloak-dev",
+    // OAuth 2.0: the local flex-odbc-trino test stack. Keycloak realm "trino"
+    // over HTTPS with the public client flex-odbc-trino-public. The test CA
+    // (tests/flex-odbc-trino/generated/certs/ca.pem) must be trusted by the
+    // machine for Power BI Desktop to reach it.
+    Issuer = "https://localhost:8180/realms/trino",
+    ClientId = "flex-odbc-trino-public",
+    Scope = "openid",
 
-    // The profile FlexConnect (Entra ID) uses when the caller does not select
-    // one.
-    DefaultAadProfile = "entra-example",
-
-    Profiles = [
-        // The local flex-odbc-trino test stack: Keycloak realm "trino" over
-        // HTTPS with the public client flex-odbc-trino-public. The test CA
-        // (tests/flex-odbc-trino/generated/certs/ca.pem) must be trusted by
-        // the machine for Power BI Desktop to reach it.
-        #"keycloak-dev" = [
-            Issuer = "https://localhost:8180/realms/trino",
-            ClientId = "flex-odbc-trino-public",
-            Scope = "openid"
-        ],
-
-        // Replace the resource with the Application ID URI of the resource
-        // application that protects your endpoint, and the tenant with your
-        // tenant ID or domain name when you do not want the common endpoint.
-        #"entra-example" = [
-            TenantId = "common",
-            Resource = "api://00000000-0000-0000-0000-000000000000"
-        ]
-    ]
+    // Microsoft Entra ID: replace the resource with the Application ID URI of
+    // the resource application that protects your endpoint, and the tenant
+    // with your tenant ID or domain name when you do not want the common
+    // endpoint.
+    TenantId = "common",
+    Resource = "api://00000000-0000-0000-0000-000000000000"
 ]

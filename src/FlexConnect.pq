@@ -18,14 +18,15 @@
 // families (see docs/auth-kinds.md):
 //
 //   UsernamePassword  UID (plus PWD only when a password was entered)
-//   Windows           Trusted_Connection=Yes (plus the Kerberos* properties)
-//   Key / OAuth / Aad AccessToken (bearer)
+//   Windows           Trusted_Connection=Yes (plus KerberosRemoteServiceName;
+//                     the sidecar owns the Kerberos identity)
+//   Key / Aad / OAuth AccessToken (bearer)
 //
 // TLS is always on: the connector always sends SSL=true, and the connection
 // string field cannot turn it off or weaken its verification. The connector
 // never sends the sidecar-owned OAuth2 provider keys. The OAuth kind acquires
-// its own token with PKCE from a developer-configured profile
-// (src/OAuthProfiles.pqm) and passes it as a bearer AccessToken.
+// its own token with PKCE from the single developer-configured profile
+// (src/OAuthProfile.pqm) and passes it as a bearer AccessToken.
 //
 [Version = "0.2.0"]
 section FlexConnect;
@@ -163,31 +164,27 @@ OAuthRedirectUri = "https://oauth.powerbi.com/views/oauthredirect.html";
 // forwarded for the driver (and future implementations) but do not change the
 // registered endpoint by themselves. A per-connection endpoint override is a
 // flex-odbc TODO (see README "Future work").
+
+// FlexConnect: the default connector. It offers username/password,
+// Windows/Kerberos, access token, and Microsoft Entra ID (Aad).
 [DataSource.Kind = "FlexConnect", Publish = "FlexConnect.Publish"]
 shared FlexConnect.Contents = Value.ReplaceType(FlexConnectContentsImpl, FlexConnectContentsType);
 
-// OAuth 2.0 with a selectable profile. The profile is a required parameter, so
-// it is part of the data source path that StartLogin and Refresh read.
+// FlexConnect (OAuth 2.0): a separate data source kind because Power BI does
+// not reliably offer both OAuth and Aad in one connector (docs/auth-kinds.md).
 [DataSource.Kind = "FlexConnectOAuth", Publish = "FlexConnectOAuth.Publish"]
 shared FlexConnectOAuth.Contents = Value.ReplaceType(FlexConnectOAuthContentsImpl, FlexConnectOAuthContentsType);
 
-// The Entra ID connector is a separate data source kind: Power BI does not
-// reliably offer both OAuth and Aad in one connector (docs/auth-kinds.md).
-[DataSource.Kind = "FlexConnectAad", Publish = "FlexConnectAad.Publish"]
-shared FlexConnectAad.Contents = Value.ReplaceType(FlexConnectAadContentsImpl, FlexConnectAadContentsType);
+FlexConnectContentsType = FlexConnectType("FlexConnect", FlexConnectAdvancedOptions);
 
-FlexConnectContentsType = FlexConnectType("FlexConnect", FlexConnectAdvancedOptions, OAuthProfileChoices, DefaultOAuthProfile);
+FlexConnectOAuthContentsType = FlexConnectType("FlexConnect (OAuth 2.0)", FlexConnectAdvancedOptions);
 
-FlexConnectOAuthContentsType = FlexConnectProfileType("FlexConnect (OAuth 2.0)", FlexConnectAdvancedOptions, OAuthProfileChoices, DefaultOAuthProfile);
-
-FlexConnectAadContentsType = FlexConnectProfileType("FlexConnect (Entra ID)", FlexConnectAdvancedOptions, AadProfileChoices, DefaultAadProfile);
-
-// The Advanced options record is a required parameter on purpose. Only required
-// parameters are part of the data source path, and TestConnection, the OAuth
-// login functions, and the Aad authorization functions all read the options
-// from that path. The profile is optional on FlexConnect, where it cannot
-// reach those functions, and required on the OAuth and Entra ID kinds.
-FlexConnectType = (typeName as text, advancedOptions as type, profileChoices as list, defaultProfile as text) as type =>
+// Server and Port are required parameters, so they are part of the data source
+// path. The Advanced options record is optional: the credential-time functions
+// read the single profile from src/OAuthProfile.pqm, so they do not need the
+// connection string from the path. Keeping the record optional also lets Power
+// BI enable Sign in when the user leaves the connection string blank.
+FlexConnectType = (typeName as text, advancedOptions as type) as type =>
     type function (
         Server as (type text meta [
             Documentation.FieldCaption = "Server",
@@ -199,39 +196,8 @@ FlexConnectType = (typeName as text, advancedOptions as type, profileChoices as 
             Documentation.FieldDescription = "Sidecar port. Passed to flex-odbc as the Port attribute.",
             Documentation.SampleValues = { 8443 }
         ]),
-        options as (advancedOptions meta [
+        optional options as (advancedOptions meta [
             Documentation.FieldCaption = "Advanced options"
-        ]),
-        optional Profile as (type text meta [
-            Documentation.FieldCaption = "Profile",
-            Documentation.FieldDescription = "OAuth 2.0 profile. This connector's OAuth flow always uses the default profile, because an optional parameter is not part of the data source path; use FlexConnect (OAuth 2.0) to select another profile.",
-            Documentation.AllowedValues = profileChoices,
-            Documentation.DefaultValue = defaultProfile
-        ])
-    ) as table meta [
-        Documentation.Name = typeName
-    ];
-
-FlexConnectProfileType = (typeName as text, advancedOptions as type, profileChoices as list, defaultProfile as text) as type =>
-    type function (
-        Server as (type text meta [
-            Documentation.FieldCaption = "Server",
-            Documentation.FieldDescription = "Sidecar host name (no scheme or port). Passed to flex-odbc as the Server attribute.",
-            Documentation.SampleValues = { "127.0.0.1" }
-        ]),
-        Port as (type number meta [
-            Documentation.FieldCaption = "Port",
-            Documentation.FieldDescription = "Sidecar port. Passed to flex-odbc as the Port attribute.",
-            Documentation.SampleValues = { 8443 }
-        ]),
-        options as (advancedOptions meta [
-            Documentation.FieldCaption = "Advanced options"
-        ]),
-        Profile as (type text meta [
-            Documentation.FieldCaption = "Profile",
-            Documentation.FieldDescription = "Authentication profile from src/OAuthProfiles.pqm. The profile supplies the issuer, client ID, scope, tenant, and resource; end users never type them.",
-            Documentation.AllowedValues = profileChoices,
-            Documentation.DefaultValue = defaultProfile
         ])
     ) as table meta [
         Documentation.Name = typeName
@@ -240,26 +206,23 @@ FlexConnectProfileType = (typeName as text, advancedOptions as type, profileChoi
 // Advanced options. The connector deliberately exposes one field: every
 // non-credential connection property goes through the connection string field,
 // which the connector parses and whitelists. TLS is always on, so there is no
-// SSL switch, and the OAuth and Entra ID settings come from the selected
-// profile rather than from the dialog.
+// SSL switch, and the OAuth and Entra ID settings come from the single profile
+// in src/OAuthProfile.pqm rather than from the dialog.
 FlexConnectAdvancedOptions = type [
     optional ExtraConnectionString = (type text meta [
         Documentation.FieldCaption = "Connection string (non-credential properties)",
-        Documentation.FieldDescription = "Additional non-credential properties as key=value pairs separated by semicolons, for example KerberosRemoteServiceName=trino;Catalog=tpch. Only the documented flex-odbc keys are accepted; wrap a value that contains a semicolon in braces, for example Roles={system=public;tpch=admin}. TLS is always on and cannot be changed here.",
-        Documentation.SampleValues = { "KerberosRemoteServiceName=trino;TimeZone=America/Los_Angeles" }
+        Documentation.FieldDescription = "Additional non-credential connection properties as key=value pairs separated by semicolons. Only the keys enabled in the bundled connection string key profile (src/ConnectionStringKeys.pqm) are accepted; wrap a value that contains a semicolon in braces, for example Key={value;with;semicolon}. TLS is always on and cannot be changed here.",
+        Documentation.SampleValues = { "Key=Value" }
     ])
 ];
 
-FlexConnectContentsImpl = (Server as text, Port as number, options as record, optional Profile as text) as table =>
-    FlexConnectImpl(Server, Port, if options = null then [] else options, Profile, "FlexConnect");
+FlexConnectContentsImpl = (Server as text, Port as number, optional options as record) as table =>
+    FlexConnectImpl(Server, Port, if options = null then [] else options);
 
-FlexConnectOAuthContentsImpl = (Server as text, Port as number, options as record, Profile as text) as table =>
-    FlexConnectImpl(Server, Port, if options = null then [] else options, Profile, "FlexConnectOAuth");
+FlexConnectOAuthContentsImpl = (Server as text, Port as number, optional options as record) as table =>
+    FlexConnectImpl(Server, Port, if options = null then [] else options);
 
-FlexConnectAadContentsImpl = (Server as text, Port as number, options as record, Profile as text) as table =>
-    FlexConnectImpl(Server, Port, if options = null then [] else options, Profile, "FlexConnectAad");
-
-FlexConnectImpl = (Server as text, Port as number, Options as record, Profile as nullable text, ConnectorKind as text) as table =>
+FlexConnectImpl = (Server as text, Port as number, Options as record) as table =>
     let
         //
         // Connection string settings
@@ -332,14 +295,6 @@ FlexConnectImpl = (Server as text, Port as number, Options as record, Profile as
                         null
             in
                 if value = null then null else Text.From(value),
-        // FlexConnect's Profile parameter is optional, so it never reaches
-        // StartLogin. Refuse to connect with a profile the OAuth flow cannot use
-        // instead of silently authenticating against the default profile.
-        ProfileMismatch =
-            if ConnectorKind = "FlexConnect" and Kind = "oauth" and IsPresent(Profile) and Profile <> DefaultOAuthProfile then
-                "The OAuth flow on this connector always uses the default profile '" & DefaultOAuthProfile & "'. Use FlexConnect (OAuth 2.0) to connect with profile '" & Profile & "'."
-            else
-                null,
         // The connection string is built as text so that the Advanced options
         // text reaches the driver exactly as entered, braces included.
         ConnectionString =
@@ -348,15 +303,15 @@ FlexConnectImpl = (Server as text, Port as number, Options as record, Profile as
             else if PortNumber < 1 or PortNumber > 65535 or Number.RoundDown(PortNumber) <> PortNumber then
                 error Error.Record("Expression.Error", "Port must be an integer between 1 and 65535.")
             else if not List.IsEmpty(UnknownOptions) then
-                error Error.Record("Expression.Error", "'" & Text.Combine(UnknownOptions, ", ") & "' is not an Advanced option. Connection properties go in the connection string field, OAuth and Entra ID settings come from the profile, and TLS is always on.")
+                error Error.Record("Expression.Error", "'" & Text.Combine(UnknownOptions, ", ") & "' is not an Advanced option. Connection properties go in the connection string field, OAuth and Entra ID settings come from src/OAuthProfile.pqm, and TLS is always on.")
             else if Kind = "windows" and not HasKerberosServiceName then
                 error Error.Record("Expression.Error", "Windows/Kerberos authentication requires KerberosRemoteServiceName in the connection string field.")
+            else if Kind = "windows" and IsPresent(Password) then
+                error Error.Record("Expression.Error", "Windows/Kerberos authentication uses the sidecar's Kerberos ticket/keytab and does not use a password. Select the Username and password authentication kind for password authentication.")
             else if Kind = "usernamepassword" and not IsPresent(TrimmedUsername) then
                 error Error.Record("Expression.Error", "A username is required for username and password authentication.")
             else if UsesToken and not IsPresent(AccessToken) then
                 error Error.Record("Expression.Error", "An access token is required for " & Text.From(AuthenticationKind) & " authentication.")
-            else if ProfileMismatch <> null then
-                error Error.Record("Expression.Error", ProfileMismatch)
             else
                 Text.Combine(
                     List.RemoveNulls({
@@ -516,8 +471,16 @@ FlexConnect = [
     // source function. These should be parsed and parsed as individual parameters
     // to the specified data source function.
     TestConnection = (dataSourcePath) => FlexConnectTestConnection("FlexConnect.Contents", dataSourcePath),
-    // Set supported types of authentication
+    // Set supported types of authentication. Aad is first because Power BI
+    // may honor only the first kind listed; Entra ID is the default for this
+    // connector.
     Authentication = [
+        Aad = [
+            AuthorizationUri = AadAuthorizationUri,
+            Resource = AadResource,
+            Scope = ".default",
+            Label = "Entra ID"
+        ],
         UsernamePassword = [
             Label = "Username and password"
         ],
@@ -527,22 +490,14 @@ FlexConnect = [
         Key = [
             Label = "Access token (JWT)",
             KeyLabel = "Access token (JWT)"
-        ],
-        OAuth = [
-            StartLogin = OAuthStartLogin,
-            FinishLogin = OAuthFinishLogin,
-            Refresh = OAuthRefresh,
-            Label = "OAuth 2.0 (default profile)"
         ]
     ],
     Label = "FlexConnect"
 ];
 
-// Data Source Kind description for the OAuth 2.0 connector. The profile is a
-// required parameter here, so StartLogin and Refresh can read it from the data
-// source path.
+// Data Source Kind description for the OAuth 2.0 connector.
 FlexConnectOAuth = [
-    TestConnection = (dataSourcePath) => FlexConnectProfileTestConnection("FlexConnectOAuth.Contents", dataSourcePath),
+    TestConnection = (dataSourcePath) => FlexConnectTestConnection("FlexConnectOAuth.Contents", dataSourcePath),
     Authentication = [
         OAuth = [
             StartLogin = OAuthStartLogin,
@@ -561,31 +516,9 @@ FlexConnectOAuth = [
     Label = "FlexConnect (OAuth 2.0)"
 ];
 
-// Data Source Kind description for the Entra ID connector
-FlexConnectAad = [
-    TestConnection = (dataSourcePath) => FlexConnectProfileTestConnection("FlexConnectAad.Contents", dataSourcePath),
-    Authentication = [
-        Aad = [
-            AuthorizationUri = AadAuthorizationUri,
-            Resource = AadResource,
-            Scope = ".default",
-            Label = "Entra ID"
-        ],
-        UsernamePassword = [
-            Label = "Username and password"
-        ],
-        Key = [
-            Label = "Access token (JWT)",
-            KeyLabel = "Access token (JWT)"
-        ]
-    ],
-    Label = "FlexConnect (Entra ID)"
-];
-
 // The data source path is a json string of the data source function's required
-// parameters. The Advanced options record is passed through so that the
-// service and the gateway connect with the same connection properties as
-// Power BI Desktop.
+// parameters. The Advanced options record is optional, so it is usually absent
+// from the path; DataSourcePathOptions falls back to an empty record.
 FlexConnectTestConnection = (functionName as text, dataSourcePath as text) as list =>
     let
         json = Json.Document(dataSourcePath),
@@ -593,21 +526,10 @@ FlexConnectTestConnection = (functionName as text, dataSourcePath as text) as li
     in
         { functionName, json[Server], json[Port], options };
 
-// The OAuth and Entra ID kinds also pass the required profile.
-FlexConnectProfileTestConnection = (functionName as text, dataSourcePath as text) as list =>
-    let
-        json = Json.Document(dataSourcePath),
-        options = DataSourcePathOptions(dataSourcePath),
-        profile = DataSourcePathProfile(dataSourcePath, "")
-    in
-        { functionName, json[Server], json[Port], options, profile };
-
 // Data Source UI publishing description
 FlexConnect.Publish = FlexConnectPublish("FlexConnect", "Connect to Flex through the FlexConnect connector");
 
-FlexConnectOAuth.Publish = FlexConnectPublish("FlexConnect (OAuth 2.0)", "Connect to Flex through the FlexConnect connector with a selectable OAuth 2.0 profile");
-
-FlexConnectAad.Publish = FlexConnectPublish("FlexConnect (Entra ID)", "Connect to Flex through the FlexConnect connector with Microsoft Entra ID");
+FlexConnectOAuth.Publish = FlexConnectPublish("FlexConnect (OAuth 2.0)", "Connect to Flex through the FlexConnect connector with OAuth 2.0");
 
 FlexConnectPublish = (typeName as text, typeTooltip as text) =>
     [
@@ -651,68 +573,16 @@ FormatConnectionProperty = (key as text, value as text) as text =>
     in
         key & "=" & (if needsBraces then "{" & Text.Replace(value, "}", "}}") & "}" else value);
 
-// The keys the Advanced options connection string may carry: flex-odbc keys
-// that cannot bypass the connector's security model. Deliberately absent are
-// the credential keys (UID, PWD, AccessToken, ApiKey*, OAuth2*), the identity
-// selectors (Trusted_Connection, Integrated Security, Certificate*), the keys
-// that turn TLS off or weaken its verification (SSL, SSLEnabled,
-// SSLVerification), the client keystore keys, ExternalAuthentication and
-// ExtraHeaders (both can authenticate outside the credential dialog),
-// ExtraCredential.* (secrets in plain text), and every key the connector sets
-// itself (Driver, Server, Host, Port, DSN).
-ExtraConnectionStringKeys = {
-    "SSLTrustStorePath",
-    "SSLTrustStorePassword",
-    "SSLTrustStoreType",
-    "SSLUseSystemTrustStore",
-    "HostnameInCertificate",
-    "Catalog",
-    "Schema",
-    "KerberosRemoteServiceName",
-    "KerberosPrincipal",
-    "KerberosConfigPath",
-    "KerberosKeytabPath",
-    "KerberosCredentialCachePath",
-    "KerberosUseCanonicalHostname",
-    "KerberosServicePrincipalPattern",
-    "KerberosDelegation",
-    "Source",
-    "ClientInfo",
-    "ClientTags",
-    "TraceToken",
-    "TimeZone",
-    "Locale",
-    "ApplicationNamePrefix",
-    "QueryMaxLength",
-    "Roles",
-    "SessionProperties",
-    "ResourceEstimates",
-    "HttpProxy",
-    "SocksProxy",
-    "ExplicitPrepare",
-    "Timeout",
-    "Encoding",
-    "ValidateConnection",
-    "DisallowLocalRedirect",
-    "SqlPath",
-    "Compression",
-    "DisableCompression",
-    "AssumeLiteralNamesInMetadataCallsForNonConformingClients",
-    "AssumeLiteralUnderscoreInMetadataCallsForNonConformingClients",
-    "AssumeNullCatalogMeansCurrentCatalog"
-};
+// The keys the Advanced options connection string may carry, loaded from
+// src/ConnectionStringKeys.pqm. The list is kept in its own file so the
+// whitelist can be reviewed and updated without touching the connector logic.
+ExtraConnectionStringKeys = ConnectionStringKeys[Keys];
 
 // The Advanced options record fields the connector accepts. Only the
 // connection string is declared in the type, so it is the only field the
-// dialog shows. The OAuth and Entra ID fields stay available to callers that
-// pass them explicitly, and they win over the selected profile.
+// dialog shows. OAuth and Entra ID settings come from src/OAuthProfile.pqm.
 AllowedOptionFields = {
-    "extraconnectionstring",
-    "oauthissuer",
-    "oauthclientid",
-    "oauthscope",
-    "aadtenantid",
-    "aadresource"
+    "extraconnectionstring"
 };
 
 // Validate the Advanced options connection string and return it unchanged, so
@@ -788,18 +658,6 @@ DataSourcePathOptions = (dataSourcePath as text) as record =>
     in
         if options is record then options else [];
 
-// The profile name inside a data source path, or the fallback when the path
-// carries none. FlexConnect's Profile parameter is optional, so its path never
-// carries one and its OAuth flow uses the default profile.
-DataSourcePathProfile = (dataSourcePath as text, fallback as text) as text =>
-    let
-        json = try Json.Document(dataSourcePath) otherwise null,
-        names = if json is record then Record.FieldNames(json) else {},
-        profileName = List.First(List.Select(names, (name) => Text.Lower(name) = "profile"), null),
-        value = if profileName = null then null else Record.FieldOrDefault(json, profileName, null)
-    in
-        if value = null or Text.Trim(Text.From(value)) = "" then fallback else Text.Trim(Text.From(value));
-
 // A trimmed text field of a record, or null when it is absent or empty. The
 // lookup is case-insensitive.
 RecordText = (record as record, name as text) as nullable text =>
@@ -814,17 +672,6 @@ RecordText = (record as record, name as text) as nullable text =>
 FirstNonEmpty = (values as list) as nullable text =>
     List.First(List.Select(values, (value) => value <> null and value <> ""), null);
 
-// The profile record for a name, or a clear error.
-ProfileRecord = (name as text) as record =>
-    let
-        profiles = OAuthProfiles[Profiles],
-        profile = Record.FieldOrDefault(profiles, name, null)
-    in
-        if profile = null then
-            error Error.Record("DataSource.Error", "Unknown profile '" & name & "'. Available profiles: " & Text.Combine(Record.FieldNames(profiles), ", ") & ".")
-        else
-            profile;
-
 //
 // OAuth helper functions
 //
@@ -832,20 +679,17 @@ ProfileRecord = (name as text) as record =>
 // client and passes the resulting access token to flex-odbc as a bearer
 // AccessToken. It never holds a client secret and never sends the
 // sidecar-owned OAuth2 provider keys. The provider settings come from the
-// selected profile in src/OAuthProfiles.pqm; the explicit OAuthIssuer,
-// OAuthClientId, and OAuthScope options override the profile.
+// single profile in src/OAuthProfile.pqm.
 //
 // https://learn.microsoft.com/en-us/power-query/handling-authentication
 //
-OAuthConfig = (dataSourcePath as text) as record =>
+OAuthConfig = () as record =>
     let
-        options = DataSourcePathOptions(dataSourcePath),
-        profileName = DataSourcePathProfile(dataSourcePath, DefaultOAuthProfile),
-        profile = ProfileRecord(profileName),
-        issuer = FirstNonEmpty({ RecordText(options, "OAuthIssuer"), RecordText(profile, "Issuer") }),
+        profile = OAuthProfile,
+        issuer = RecordText(profile, "Issuer"),
         discoveryUrl = RecordText(profile, "DiscoveryUrl"),
-        clientId = FirstNonEmpty({ RecordText(options, "OAuthClientId"), RecordText(profile, "ClientId") }),
-        scope = FirstNonEmpty({ RecordText(options, "OAuthScope"), RecordText(profile, "Scope"), "openid" }),
+        clientId = RecordText(profile, "ClientId"),
+        scope = FirstNonEmpty({ RecordText(profile, "Scope"), "openid" }),
         explicitAuthorization = RecordText(profile, "AuthorizationEndpoint"),
         explicitToken = RecordText(profile, "TokenEndpoint"),
         needsDiscovery = explicitAuthorization = null or explicitToken = null,
@@ -860,7 +704,7 @@ OAuthConfig = (dataSourcePath as text) as record =>
             else if issuer <> null then
                 Json.Document(Web.Contents(Text.TrimEnd(issuer, "/") & "/.well-known/openid-configuration", [Headers = [Accept = "application/json"]]))
             else
-                error Error.Record("DataSource.Error", "Profile '" & profileName & "' has no Issuer, DiscoveryUrl, or explicit authorization and token endpoints."),
+                error Error.Record("DataSource.Error", "src/OAuthProfile.pqm has no Issuer, DiscoveryUrl, or explicit authorization and token endpoints."),
         authorizationEndpoint =
             if explicitAuthorization <> null then
                 explicitAuthorization
@@ -877,12 +721,11 @@ OAuthConfig = (dataSourcePath as text) as record =>
                 null
     in
         if clientId = null then
-            error Error.Record("DataSource.Error", "Profile '" & profileName & "' has no ClientId. Add one to src/OAuthProfiles.pqm, or pass OAuthClientId.")
+            error Error.Record("DataSource.Error", "src/OAuthProfile.pqm has no ClientId. Add one to src/OAuthProfile.pqm.")
         else if authorizationEndpoint = null or tokenEndpoint = null then
-            error Error.Record("DataSource.Error", "Profile '" & profileName & "' has no authorization or token endpoint. Check its Issuer or DiscoveryUrl.")
+            error Error.Record("DataSource.Error", "src/OAuthProfile.pqm has no authorization or token endpoint. Check its Issuer or DiscoveryUrl.")
         else
             [
-                Profile = profileName,
                 Issuer = issuer,
                 ClientId = clientId,
                 Scope = scope,
@@ -892,7 +735,7 @@ OAuthConfig = (dataSourcePath as text) as record =>
 
 OAuthStartLogin = (dataSourcePath, state, display) =>
     let
-        config = OAuthConfig(dataSourcePath),
+        config = OAuthConfig(),
         codeVerifier = Text.NewGuid() & Text.NewGuid(),
         codeChallenge = Base64UrlEncode(Crypto.CreateHash(CryptoAlgorithm.SHA256, Text.ToBinary(codeVerifier, TextEncoding.Ascii))),
         query = Uri.BuildQueryString([
@@ -912,7 +755,7 @@ OAuthStartLogin = (dataSourcePath, state, display) =>
             CallbackUri = OAuthRedirectUri,
             WindowWidth = 1024,
             WindowHeight = 720,
-            Context = [CodeVerifier = codeVerifier, Config = config]
+            Context = codeVerifier
         ];
 
 OAuthFinishLogin = (context, callbackUri, state) =>
@@ -931,54 +774,63 @@ OAuthFinishLogin = (context, callbackUri, state) =>
             error Error.Record("DataSource.Error", "The OAuth callback did not contain an authorization code.")
         else
             OAuthTokenRequest(
-                context[Config],
+                OAuthConfig(),
                 [
                     grant_type = "authorization_code",
                     code = code,
-                    code_verifier = context[CodeVerifier],
+                    code_verifier = context,
                     redirect_uri = OAuthRedirectUri
                 ]
             );
 
 OAuthRefresh = (dataSourcePath, refreshToken) =>
     OAuthTokenRequest(
-        OAuthConfig(dataSourcePath),
+        OAuthConfig(),
         [
             grant_type = "refresh_token",
             refresh_token = refreshToken
         ]
     );
 
-OAuthTokenRequest = (config as record, parameters as record) as record =>
+// Parse a token-endpoint response and return the token document, or raise a
+// DataSource.Error. The body is read once with Json.Document and the status
+// metadata is not touched: Value.Metadata on a Web.Contents response makes
+// Power BI Desktop send the POST a second time, and the IdP rejects the
+// replayed authorization code as already used.
+OAuthTokenResponse = (response as binary) as record =>
     let
-        content = parameters & [client_id = config[ClientId]],
-        response = Web.Contents(
-            config[TokenEndpoint],
-            [
-                Content = Text.ToBinary(Uri.BuildQueryString(content)),
-                Headers = [
-                    #"Content-type" = "application/x-www-form-urlencoded",
-                    Accept = "application/json"
-                ],
-                ManualStatusHandling = {400, 401, 403}
-            ]
-        ),
-        status = Value.Metadata(response)[Response.Status]?,
         document = try Json.Document(response) otherwise null,
         errorCode = if document is record then document[error]? else null,
         errorDescription = if document is record then document[error_description]? else null,
         accessToken = if document is record then document[access_token]? else null
     in
-        if status >= 200 and status < 300 and errorCode = null and accessToken <> null then
+        if errorCode = null and accessToken <> null then
             document
         else
             error Error.Record(
                 "DataSource.Error",
                 "The OAuth token request failed"
                     & (if errorCode = null then "" else ": " & Text.From(errorCode))
-                    & (if errorDescription = null then "" else " " & Text.From(errorDescription)),
-                [Status = status]
+                    & (if errorDescription = null then "" else " " & Text.From(errorDescription))
             );
+
+OAuthTokenRequest = (config as record, parameters as record) as record =>
+    let
+        content = parameters & [client_id = config[ClientId]]
+    in
+        OAuthTokenResponse(
+            Web.Contents(
+                config[TokenEndpoint],
+                [
+                    Content = Text.ToBinary(Uri.BuildQueryString(content)),
+                    Headers = [
+                        #"Content-type" = "application/x-www-form-urlencoded",
+                        Accept = "application/json"
+                    ],
+                    ManualStatusHandling = {400, 401, 403}
+                ]
+            )
+        );
 
 // Create a SHA256 hash in URL-ready base64 (the PKCE code challenge).
 Base64UrlEncode = (value as binary) as text =>
@@ -993,15 +845,11 @@ Base64UrlEncode = (value as binary) as text =>
 //
 // The Aad kind uses the built-in Microsoft Entra client, so the connector
 // only has to name the authorization endpoint and the resource application.
-// Both come from the selected profile; the explicit AadTenantId and
-// AadResource options override the profile.
+// Both come from the single profile in src/OAuthProfile.pqm.
 //
 AadAuthorizationUri = (dataSourcePath as text) as text =>
     let
-        options = DataSourcePathOptions(dataSourcePath),
-        profileName = DataSourcePathProfile(dataSourcePath, DefaultAadProfile),
-        profile = ProfileRecord(profileName),
-        tenant = FirstNonEmpty({ RecordText(options, "AadTenantId"), RecordText(profile, "TenantId"), "common" })
+        tenant = FirstNonEmpty({ RecordText(OAuthProfile, "TenantId"), "common" })
     in
         if Text.Contains(tenant, "/") then
             error Error.Record("DataSource.Error", "The Entra tenant must be a tenant ID or a domain name, not a URL.")
@@ -1010,13 +858,10 @@ AadAuthorizationUri = (dataSourcePath as text) as text =>
 
 AadResource = (dataSourcePath as text) as text =>
     let
-        options = DataSourcePathOptions(dataSourcePath),
-        profileName = DataSourcePathProfile(dataSourcePath, DefaultAadProfile),
-        profile = ProfileRecord(profileName),
-        resource = FirstNonEmpty({ RecordText(options, "AadResource"), RecordText(profile, "Resource") })
+        resource = RecordText(OAuthProfile, "Resource")
     in
         if resource = null then
-            error Error.Record("DataSource.Error", "Profile '" & profileName & "' has no Resource. Add an Entra ID profile to src/OAuthProfiles.pqm, or pass AadResource.")
+            error Error.Record("DataSource.Error", "src/OAuthProfile.pqm has no Resource. Add an Entra ID Resource to src/OAuthProfile.pqm.")
         else
             resource;
 
@@ -1152,57 +997,10 @@ Diagnostics.LogValue = if (EnableTraceOutput) then Diagnostics[LogValue] else (p
 // helper function to create bitfield values.
 ODBC = Extension.LoadFunction("OdbcConstants.pqm");
 
-// OAuthProfiles contains the developer-configured OAuth 2.0 and Entra ID
-// profiles (src/OAuthProfiles.pqm). End users pick one in Get Data.
-OAuthProfiles = Extension.LoadFunction("OAuthProfiles.pqm");
+// OAuthProfile contains the single developer-configured OAuth 2.0 and Entra ID
+// profile (src/OAuthProfile.pqm). End users never type or select it.
+OAuthProfile = Extension.LoadFunction("OAuthProfile.pqm");
 
-AllProfileNames = Record.FieldNames(OAuthProfiles[Profiles]);
-
-// A profile can drive the OAuth 2.0 flow when it names a public client and a
-// way to reach the endpoints; it can drive Entra ID when it names a resource.
-ProfileSupportsOAuth = (name as text) as logical =>
-    let
-        profile = Record.FieldOrDefault(OAuthProfiles[Profiles], name, null)
-    in
-        if profile = null then
-            false
-        else
-            RecordText(profile, "ClientId") <> null
-                and (
-                    RecordText(profile, "Issuer") <> null
-                        or RecordText(profile, "DiscoveryUrl") <> null
-                        or (RecordText(profile, "AuthorizationEndpoint") <> null and RecordText(profile, "TokenEndpoint") <> null)
-                );
-
-ProfileSupportsAad = (name as text) as logical =>
-    let
-        profile = Record.FieldOrDefault(OAuthProfiles[Profiles], name, null)
-    in
-        if profile = null then false else RecordText(profile, "Resource") <> null;
-
-// The dropdown lists the profiles that fit the kind. When none fits, it falls
-// back to every profile so that the dialog is never empty; the credential-time
-// functions then report what the selected profile is missing.
-OAuthProfileChoices =
-    let
-        supported = List.Select(AllProfileNames, ProfileSupportsOAuth)
-    in
-        if List.IsEmpty(supported) then AllProfileNames else supported;
-
-AadProfileChoices =
-    let
-        supported = List.Select(AllProfileNames, ProfileSupportsAad)
-    in
-        if List.IsEmpty(supported) then AllProfileNames else supported;
-
-DefaultOAuthProfile =
-    if List.Contains(OAuthProfileChoices, OAuthProfiles[DefaultProfile]) then
-        OAuthProfiles[DefaultProfile]
-    else
-        List.First(OAuthProfileChoices, "");
-
-DefaultAadProfile =
-    if List.Contains(AadProfileChoices, OAuthProfiles[DefaultAadProfile]) then
-        OAuthProfiles[DefaultAadProfile]
-    else
-        List.First(AadProfileChoices, "");
+// ConnectionStringKeys contains the whitelist of non-credential connection
+// string keys the Advanced options field accepts (src/ConnectionStringKeys.pqm).
+ConnectionStringKeys = Extension.LoadFunction("ConnectionStringKeys.pqm");
