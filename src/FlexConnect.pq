@@ -439,6 +439,9 @@ FlexConnectImpl = (Server as text, Port as number, Options as record) as table =
             [
                 // A logical (true/false) that sets whether to view the tables grouped by their schema names
                 HierarchicalNavigation = true,
+                // The connector publishes its own NativeQueryProperties below,
+                // so hide the Odbc.DataSource native query entry point.
+                HideNativeQuery = true,
                 // Allows upconversion of numeric types
                 SoftNumbers = true,
                 // Allow upconversion / resizing of numeric and string types
@@ -489,10 +492,13 @@ ToCatalogNavigation = (odbcDataSource as table, connectionString as text, connec
                 Name = _[Name],
                 Data = ToSchemaNavigation(odbcDataSource, connectionString, connectionOptions, _[Name]),
                 Kind = "Database",
-                IsLeaf = false
+                IsLeaf = false,
+                // The underlying Odbc.DataSource catalog node is the target
+                // for native queries (see NativeQueryProperties in Publish).
+                NativeData = _[Data]
             ]
         ),
-        catalogTable = Table.FromRecords(catalogRecords, {"Name", "Data", "Kind", "IsLeaf"})
+        catalogTable = Table.FromRecords(catalogRecords, {"Name", "Data", "Kind", "IsLeaf", "NativeData"})
     in
         ToNavigation(catalogTable);
 
@@ -651,7 +657,30 @@ FlexConnectPublish = (typeName as text, typeTooltip as text) =>
         LearnMoreUrl = "https://github.com/flex-connect/flex-powerbi-connector",
         SupportsDirectQuery = Config_EnableDirectQuery,
         SourceImage = FlexConnect.Icons,
-        SourceTypeImage = FlexConnect.Icons
+        SourceTypeImage = FlexConnect.Icons,
+        // Native query support. The native query dialog selects a catalog;
+        // the engine finds the catalog row in the navigation table and uses
+        // its NativeData (the underlying Odbc.DataSource catalog node).
+        NativeQueryProperties = [
+            NavigationSteps = {
+                [
+                    Indices = {
+                        [
+                            FieldDisplayName = "Catalog",
+                            IndexName = "Name"
+                        ],
+                        [
+                            ConstantValue = "Database",
+                            IndexName = "Kind"
+                        ]
+                    },
+                    FieldAccess = "NativeData"
+                ]
+            },
+            DefaultOptions = [
+                EnableFolding = true
+            ]
+        ]
     ];
 
 FlexConnect.Icons = [
