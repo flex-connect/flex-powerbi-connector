@@ -457,9 +457,121 @@ FlexConnectImpl = (Server as text, Port as number, Options as record) as table =
                 OnError = OnOdbcError
             ]
                 & CredentialOptions
-        )
+        ),
+        // Build the navigation dialog from information_schema so that the
+        // schema and table lists are loaded lazily, one level at a time. The
+        // leaf table data still comes from Odbc.DataSource so query folding
+        // and DirectQuery keep working.
+        CatalogNavigation = ToCatalogNavigation(OdbcDatasource, ConnectionString, CredentialOptions)
     in
-        OdbcDatasource;
+        CatalogNavigation;
+
+//
+// Navigation table functions
+//
+// The navigation dialog is a three-level tree: catalog -> schema -> table.
+// Each level's Data field is a navigation table built on demand, so the
+// schema query runs only when a catalog is expanded and the table query runs
+// only when a schema is expanded. The leaf table data is looked up in the
+// underlying Odbc.DataSource hierarchy.
+//
+QuoteIdentifier = (name as text) as text =>
+    """" & Text.Replace(name, """", """""") & """";
+
+QuoteStringLiteral = (value as text) as text =>
+    "'" & Text.Replace(value, "'", "''") & "'";
+
+ToCatalogNavigation = (odbcDataSource as table, connectionString as text, connectionOptions as record) as table =>
+    let
+        catalogRecords = Table.TransformRows(
+            odbcDataSource,
+            each [
+                Name = _[Name],
+                Data = ToSchemaNavigation(odbcDataSource, connectionString, connectionOptions, _[Name]),
+                Kind = "Database",
+                IsLeaf = false
+            ]
+        ),
+        catalogTable = Table.FromRecords(catalogRecords, {"Name", "Data", "Kind", "IsLeaf"})
+    in
+        ToNavigation(catalogTable);
+
+ToSchemaNavigation = (odbcDataSource as table, connectionString as text, connectionOptions as record, catalogName as text) as table =>
+    let
+        queryTable = Table.TransformColumnNames(
+            Odbc.Query(
+                connectionString,
+                "SELECT DISTINCT schema_name FROM " & QuoteIdentifier(catalogName)
+                    & ".information_schema.schemata ORDER BY schema_name",
+                connectionOptions
+            ),
+            Text.Lower
+        ),
+        schemaRecords = Table.TransformRows(
+            queryTable,
+            each [
+                Name = _[schema_name],
+                Data = ToTableNavigation(odbcDataSource, connectionString, connectionOptions, catalogName, _[schema_name]),
+                Kind = "Schema",
+                IsLeaf = false
+            ]
+        ),
+        schemaTable = Table.FromRecords(schemaRecords, {"Name", "Data", "Kind", "IsLeaf"})
+    in
+        ToNavigation(schemaTable);
+
+ToTableNavigation = (odbcDataSource as table, connectionString as text, connectionOptions as record, catalogName as text, schemaName as text) as table =>
+    let
+        queryTable = Table.TransformColumnNames(
+            Odbc.Query(
+                connectionString,
+                "SELECT table_catalog, table_schema, table_name, table_type FROM "
+                    & QuoteIdentifier(catalogName)
+                    & ".information_schema.tables WHERE table_schema = " & QuoteStringLiteral(schemaName)
+                    & " AND table_type IN ('BASE TABLE', 'VIEW') ORDER BY table_schema, table_name",
+                connectionOptions
+            ),
+            Text.Lower
+        ),
+        tableRecords = Table.TransformRows(
+            queryTable,
+            each [
+                Name = _[table_name],
+                Data = TableData(odbcDataSource, catalogName, schemaName, _[table_name]),
+                Kind = if Text.Upper(_[table_type]) = "VIEW" then "View" else "Table",
+                IsLeaf = true
+            ]
+        ),
+        tableTable = Table.FromRecords(tableRecords, {"Name", "Data", "Kind", "IsLeaf"})
+    in
+        ToNavigation(tableTable);
+
+// Look up the leaf table in the underlying Odbc.DataSource hierarchy. The
+// lookup is by name only so it works for both tables and views regardless of
+// the Kind value Odbc.DataSource assigns.
+TableData = (odbcDataSource as table, catalogName as text, schemaName as text, tableName as text) as table =>
+    let
+        catalogRow = Table.SelectRows(odbcDataSource, each [Name] = catalogName){0},
+        schemaTable = catalogRow[Data],
+        schemaRow = Table.SelectRows(schemaTable, each [Name] = schemaName){0},
+        tableTable = schemaRow[Data],
+        tableRow = Table.SelectRows(tableTable, each [Name] = tableName){0}
+    in
+        tableRow[Data];
+
+ToNavigation = (dataTable as table) as table =>
+    let
+        originalTableType = Value.Type(dataTable),
+        newTableType = Type.AddTableKey(originalTableType, {"Name", "Kind"}, true) meta [
+            NavigationTable.NameColumn = "Name",
+            NavigationTable.DataColumn = "Data",
+            NavigationTable.ItemKindColumn = "Kind",
+            Preview.DelayColumn = "Kind",
+            NavigationTable.IsLeafColumn = "IsLeaf"
+        ],
+        navigationTable = Value.ReplaceType(dataTable, newTableType)
+    in
+        navigationTable;
 
 // Data Source Kind description
 FlexConnect = [
